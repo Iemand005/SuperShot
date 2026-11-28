@@ -15,11 +15,13 @@ add_compile_definitions(AUDIO_CLIENT_PROPERTIES_ENUM_DEFINED)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-set(KISSFFT_TEST OFF CACHE BOOL "Disable KissFFT tests" FORCE)
+set(KISSFFT_TEST OFF)
 
-set(KISSFFT_STATIC ON CACHE BOOL "Build static library" FORCE)
+set(KISSFFT_STATIC ON)
 
-set(FE_EXCLUDE_JOLT OFF CACHE BOOL "Disable JOLT" FORCE)
+set(FE_EXCLUDE_JOLT OFF)
+
+set(FE_EXCLUDE_KISSFFT ON)
 
 option(SUPERSHOT_USE_VULKAN "Use Vulkan for SuperShot rendering" ON)
 
@@ -80,17 +82,6 @@ else()
 	)
 	set(SUPERSHOT_TARGET SuperShot)
 endif()
-
-target_include_directories(${SUPERSHOT_TARGET} PRIVATE
-	include
-	${ENGINE_DIR}
-	${ENGINE_DIR}/include
-	${ENGINE_DIR}/external
-	${ENGINE_DIR}/external/imgui
-	${ENGINE_DIR}/external/kissfft
-	${ENGINE_DIR}/external/SDL/include
-	${ENGINE_DIR}/src
-)
 
 target_link_libraries(${SUPERSHOT_TARGET} PRIVATE
 	Engine
