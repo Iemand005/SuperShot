@@ -13,6 +13,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include <EditableGame.hpp>
 #include <Object.hpp>
@@ -713,6 +714,33 @@ public:
 		ImGui::End();
 	}
 
+	void DrawHandUI()
+	{
+		ImGui::Begin("Hand Grip");
+		if (!handModel_->IsLoaded())
+		{
+			ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "HandTest.glb failed to load");
+			ImGui::End();
+			return;
+		}
+
+		if (ImGui::SliderFloat("Grip (0 open - 1 closed)", &handGrip_, 0.0f, 1.0f, "%.3f"))
+			handModel_->SetGrip(handGrip_);
+		ImGui::Text("Animation: %s (%.4fs)", handModel_->GetAnimationName().c_str(), handModel_->GetDuration());
+		ImGui::Text("Armature: %s - %zu bones / %zu joints",
+			handModel_->GetArmatureName().c_str(), handModel_->GetBoneNames().size(),
+			handModel_->GetBoneNames().size());
+
+		if (ImGui::DragFloat("Scale", &handScale_, 0.1f, 0.1f, 50.0f)
+			|| ImGui::DragFloat3("Position", glm::value_ptr(handPosition_), 0.05f))
+			handModel_->SetPlacement(handPosition_, handScale_);
+
+		if (ImGui::CollapsingHeader("Bones"))
+			for (const std::string& bone : handModel_->GetBoneNames())
+				ImGui::BulletText("%s", bone.c_str());
+		ImGui::End();
+	}
+
 	void DrawDebugUI()
 	{
 		ImGui::Begin("SuperFlight");
@@ -740,6 +768,11 @@ private:
 	}
 
 	bool showDebugUI = false;
+
+	std::unique_ptr<HandModel> handModel_;
+	float handGrip_ = 0.0f;
+	float handScale_ = 6.0f;
+	glm::vec3 handPosition_{0.0f, 69.2f, -2.5f};
 
 	struct HandRig
 	{
