@@ -21,6 +21,7 @@
 #include <vr/OpenXR.hpp>
 
 #include "ChunkManager.hpp"
+#include "HandModel.hpp"
 #ifdef FE_HAS_VULKAN
 #include "ChunkMesher.hpp"
 #include "ChunkBatcher.hpp"
@@ -63,6 +64,7 @@ public:
 		window->DisableVSync();
 		camera->SetAspect(window->width, window->height);
 		SetupWorld();
+		LoadHandModel();
 		window->StartMouseCapture();
 	}
 
@@ -101,6 +103,22 @@ public:
 		CreateControllerCubes();
 		CreateBall();
 		CreateThrowingLane();
+	}
+
+	void LoadHandModel()
+	{
+		constexpr const char *handPath = "C:/Users/Lasse/3D Objects/HandTest.glb";
+		handModel_ = std::make_unique<HandModel>(handPath);
+		if (!handModel_->IsLoaded())
+		{
+			fe::LogToFile(std::string("Failed to load hand model: ") + handPath);
+			return;
+		}
+		handModel_->SetPlacement(handPosition_, handScale_);
+		scene->AddObject(handModel_->GetRoot());
+		fe::LogToFile("Loaded hand model: " + handModel_->GetAnimationName()
+			+ ", armature: " + handModel_->GetArmatureName()
+			+ ", bones: " + std::to_string(handModel_->GetBoneNames().size()));
 	}
 
 	std::shared_ptr<fe::Object> AddCube(const char *name, glm::vec3 color, float size, glm::vec3 position)
@@ -629,10 +647,12 @@ public:
 	void drawUI() override
 	{
 		const bool showXR = IsInstanceValid();
-		if (!showDebugUI && !showXR)
+		if (!showDebugUI && !showXR && !handModel_)
 			return;
 		BeginFrame();
 
+		if (handModel_)
+			DrawHandUI();
 		if (showXR)
 			DrawXRUI();
 		if (showDebugUI)
