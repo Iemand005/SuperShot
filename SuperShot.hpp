@@ -337,7 +337,6 @@ public:
 			PlaceHandAboveTable();
 	}
 
-	// Desktop: hover the hand just above the table top so it is clearly visible.
 	void PlaceHandAboveTable()
 	{
 		if (!handModel_ || tableFloorY_ < 0.0f)
@@ -521,6 +520,7 @@ public:
 				continue;
 			}
 			hand.cube->SetPosition(gripPos[i]);
+			handModel_->SetPlacement(gripPos[i], handScale_);
 			hand.cube->SetOrientation(gripRot[i]);
 
 			const bool holding = grabbed_ && grabbedHand_ == static_cast<int>(i);
@@ -566,6 +566,8 @@ public:
 					GrabObject(object, static_cast<int>(i), gripPos[i], gripRot[i]);
 					break;
 				}
+
+
 	}
 
 	void GrabObject(const std::shared_ptr<fe::Object> &object, int handIndex,
