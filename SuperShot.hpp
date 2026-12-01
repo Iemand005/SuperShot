@@ -115,7 +115,10 @@ public:
 			fe::LogToFile(std::string("Failed to load hand model: ") + handPath);
 			return;
 		}
-		handModel_->SetPlacement(handPosition_, handScale_);
+		if (tableFloorY_ >= 0.0f && handFollowsTable_)
+			PlaceHandAboveTable();
+		else
+			handModel_->SetPlacement(handPosition_, handScale_);
 		scene->AddObject(handModel_->GetRoot());
 		fe::LogToFile("Loaded hand model: " + handModel_->GetAnimationName()
 			+ ", armature: " + handModel_->GetArmatureName()
@@ -225,6 +228,19 @@ public:
 				part.object->physicsObject->SetPosition(position);
 		}
 		tableFloorY_ = floorY;
+		if (handFollowsTable_ && !IsInstanceValid())
+			PlaceHandAboveTable();
+	}
+
+	// Desktop: hover the hand just above the table top so it is clearly visible.
+	void PlaceHandAboveTable()
+	{
+		if (!handModel_ || tableFloorY_ < 0.0f)
+			return;
+
+		constexpr float tableTopSurface = 0.84f + 0.12f; // legs + full table-top thickness
+		handPosition_ = glm::vec3(0.0f, tableFloorY_ + tableTopSurface + handHover_, 8.4f);
+		handModel_->SetPlacement(handPosition_, handScale_);
 	}
 
 	void UpdateTablePlacement()
@@ -731,9 +747,29 @@ public:
 			handModel_->GetArmatureName().c_str(), handModel_->GetBoneNames().size(),
 			handModel_->GetBoneNames().size());
 
-		if (ImGui::DragFloat("Scale", &handScale_, 0.1f, 0.1f, 50.0f)
-			|| ImGui::DragFloat3("Position", glm::value_ptr(handPosition_), 0.05f))
+		if (ImGui::DragFloat("Scale", &handScale_, 0.1f, 0.1f, 50.0f))
+		{
+			if (handFollowsTable_)
+				PlaceHandAboveTable();
+			else
+				handModel_->SetPlacement(handPosition_, handScale_);
+		}
+
+		if (ImGui::Checkbox("Follow table (desktop)", &handFollowsTable_))
+		{
+			if (handFollowsTable_)
+				PlaceHandAboveTable();
+		}
+		if (handFollowsTable_)
+		{
+			if (ImGui::DragFloat("Hover above table", &handHover_, 0.05f, 0.0f, 5.0f))
+				PlaceHandAboveTable();
+			ImGui::Text("Hand: %.2f, %.2f, %.2f", handPosition_.x, handPosition_.y, handPosition_.z);
+		}
+		else if (ImGui::DragFloat3("Position", glm::value_ptr(handPosition_), 0.05f))
+		{
 			handModel_->SetPlacement(handPosition_, handScale_);
+		}
 
 		if (ImGui::CollapsingHeader("Bones"))
 			for (const std::string& bone : handModel_->GetBoneNames())
@@ -772,7 +808,9 @@ private:
 	std::unique_ptr<HandModel> handModel_;
 	float handGrip_ = 0.0f;
 	float handScale_ = 6.0f;
-	glm::vec3 handPosition_{0.0f, 69.2f, -2.5f};
+	bool handFollowsTable_ = true;
+	float handHover_ = 0.9f;
+	glm::vec3 handPosition_{0.0f, 32.0f, 8.4f};
 
 	struct HandRig
 	{
