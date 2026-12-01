@@ -1,3 +1,4 @@
+#define GLM_ENABLE_EXPERIMENTAL
 #include "HandModel.hpp"
 
 #include <functional>
@@ -79,7 +80,7 @@ void ApplyBaseColorTexture(const cgltf_primitive* primitive, fe::Mesh<fe::Vertex
 		if (!pixels)
 			return;
 
-		ImageData imageData;
+		fe::ImageData imageData;
 		imageData.width = width;
 		imageData.height = height;
 		imageData.channels = 4;
