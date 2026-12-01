@@ -323,6 +323,15 @@ public:
 			if (part.object->physicsObject)
 				part.object->physicsObject->SetPosition(position);
 		}
+
+		// Small bowl sits on the tabletop, slightly to the side of the debug hand.
+		bowlCenter_ = base + glm::vec3(0.45f, tableTopSurfaceY, 0.0f);
+		if (bowl_)
+		{
+			bowl_->SetPosition(bowlCenter_);
+			if (bowl_->physicsObject)
+				bowl_->physicsObject->SetPosition(bowlCenter_);
+		}
 		tableFloorY_ = floorY;
 		if (handFollowsTable_ && !IsInstanceValid())
 			PlaceHandAboveTable();
@@ -334,8 +343,7 @@ public:
 		if (!handModel_ || tableFloorY_ < 0.0f)
 			return;
 
-		constexpr float tableTopSurface = 0.84f + 0.12f; // legs + full table-top thickness
-		handPosition_ = glm::vec3(0.0f, tableFloorY_ + tableTopSurface + handHover_, 8.4f);
+		handPosition_ = glm::vec3(0.0f, tableFloorY_ + tableTopSurfaceY + handHover_, 8.4f);
 		handModel_->SetPlacement(handPosition_, handScale_);
 	}
 
@@ -410,10 +418,21 @@ public:
 		// 	}
 	}
 
+	std::shared_ptr<fe::Object> SpawnBallInBowl(const char *name, glm::vec3 color)
+	{
+		// Spawn just above the bowl floor, with a small spiral offset so repeated
+		// presses do not stack balls at exactly the same position.
+		const float angle = static_cast<float>(ballsSpawned_++) * 2.39996f;
+		const glm::vec3 jitter(std::cos(angle) * 0.09f, 0.0f, std::sin(angle) * 0.09f);
+		const glm::vec3 position = bowlCenter_ + glm::vec3(0.0f, 0.05f + ballRadius_ + 0.08f, 0.0f) + jitter;
+		auto sphere = AddSphere(name, color, position);
+		grabbable_.push_back(sphere);
+		return sphere;
+	}
+
 	void CreateBall()
 	{
-		ball_ = AddSphere("XRBall", {0.95f, 0.85f, 0.2f}, playerSpawn + glm::vec3(0.0f, 1.05f, -0.55f));
-		grabbable_.push_back(ball_);
+		ball_ = SpawnBallInBowl("XRBall", {0.95f, 0.85f, 0.2f});
 	}
 
 	void HandleXRInputs()
@@ -424,16 +443,7 @@ public:
 
 	void SpawnSphere()
 	{
-		glm::vec3 forward = camera->front;
-		forward.y = 0.0f;
-		if (glm::length(forward) < 1e-4f)
-			forward = glm::vec3(0.0f, 0.0f, -1.0f);
-		forward = glm::normalize(forward);
-
-		const glm::vec3 base = player ? player->state.position : playerSpawn;
-		const glm::vec3 position = base + glm::vec3(0.0f, 1.5f, 0.0f) + forward * 0.8f;
-		auto sphere = AddSphere("XRSphere", {0.3f, 0.85f, 0.45f}, position);
-		grabbable_.push_back(sphere);
+		SpawnBallInBowl("XRSphere", {0.3f, 0.85f, 0.45f});
 		GetOpenXR().TriggerHaptic(fe::OpenXR::Hand::Left, 0.5f, 0.08f);
 	}
 
@@ -928,6 +938,11 @@ private:
 
 	std::vector<TablePart> tableParts_;
 	float tableFloorY_ = -1.0f;
+	static constexpr float tableTopSurfaceY = 0.84f + 0.12f;
+	std::shared_ptr<fe::Object> bowl_;
+	glm::vec3 bowlCenter_{0.0f, 0.0f, 8.4f};
+	size_t ballsSpawned_ = 0;
+	bool ballKeyWasDown_ = false;
 
 	const glm::vec3 playerSpawn{0.0f, 33.0f, 10.0f};
 
