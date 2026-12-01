@@ -77,7 +77,10 @@ public:
 
 		WalkingUpdate(window, dt);
 
-		if (window->IsKeyDown(SDL_SCANCODE_B)) CreateBall();
+		const bool spawnBallDown = window->IsKeyDown(SDL_SCANCODE_B);
+		if (spawnBallDown && !ballKeyWasDown_)
+			CreateBall();
+		ballKeyWasDown_ = spawnBallDown;
 
 		UpdateLoadedChunks();
 		chunkManager->UpdatePausedState(playerCenter_, glm::normalize(glm::vec2(camera->front.x, camera->front.z)));
@@ -102,7 +105,6 @@ public:
 
 		CreatePlayer();
 		CreateControllerCubes();
-		CreateBall();
 		CreateThrowingLane();
 	}
 
@@ -190,6 +192,97 @@ public:
 		}
 	}
 
+	std::shared_ptr<fe::Object> CreateBowl()
+	{
+		constexpr int segments = 24;
+		constexpr float pi = 3.14159265359f;
+		constexpr float outerBottom = 0.32f;
+		constexpr float outerTop = 0.55f;
+		constexpr float innerBottom = 0.28f;
+		constexpr float innerTop = 0.50f;
+		constexpr float height = 0.32f;
+		constexpr float floorHeight = 0.05f;
+
+		std::vector<fe::Vertex> vertices;
+		std::vector<unsigned int> indices;
+
+		auto addRing = [&](float radius, float y, float radialSign, float up) {
+			const unsigned int base = static_cast<unsigned int>(vertices.size());
+			for (int i = 0; i < segments; ++i)
+			{
+				const float angle = 2.0f * pi * i / segments;
+				const float c = std::cos(angle);
+				const float s = std::sin(angle);
+				const glm::vec3 normal = glm::normalize(glm::vec3(radialSign * c, up, radialSign * s));
+				vertices.emplace_back(radius * c, y, radius * s,
+					normal.x, normal.y, normal.z, static_cast<float>(i) / segments, y / height);
+			}
+			return base;
+		};
+		auto addCenter = [&](float y, float up) {
+			const unsigned int index = static_cast<unsigned int>(vertices.size());
+			vertices.emplace_back(0.0f, y, 0.0f, 0.0f, up, 0.0f, 0.5f, 0.5f);
+			return index;
+		};
+		auto connect = [&](unsigned int lower, unsigned int upper, bool outward) {
+			for (int i = 0; i < segments; ++i)
+			{
+				const unsigned int l0 = lower + i;
+				const unsigned int l1 = lower + (i + 1) % segments;
+				const unsigned int u0 = upper + i;
+				const unsigned int u1 = upper + (i + 1) % segments;
+				if (outward)
+				{
+					indices.push_back(l0); indices.push_back(u0); indices.push_back(l1);
+					indices.push_back(l1); indices.push_back(u0); indices.push_back(u1);
+				}
+				else
+				{
+					indices.push_back(l0); indices.push_back(l1); indices.push_back(u0);
+					indices.push_back(l1); indices.push_back(u1); indices.push_back(u0);
+				}
+			}
+		};
+
+		const unsigned int outerLower = addRing(outerBottom, 0.0f, 1.0f, 0.35f);
+		const unsigned int outerUpper = addRing(outerTop, height, 1.0f, 0.35f);
+		const unsigned int innerLower = addRing(innerBottom, floorHeight, -1.0f, 0.35f);
+		const unsigned int innerUpper = addRing(innerTop, height, -1.0f, 0.35f);
+		const unsigned int rimOuter = addRing(outerTop, height, 0.0f, 1.0f);
+		const unsigned int rimInner = addRing(innerTop, height, 0.0f, 1.0f);
+		const unsigned int floorRing = addRing(innerBottom, floorHeight, 0.0f, 1.0f);
+		const unsigned int bottomRing = addRing(outerBottom, 0.0f, 0.0f, -1.0f);
+		const unsigned int floorCenter = addCenter(floorHeight, 1.0f);
+		const unsigned int bottomCenter = addCenter(0.0f, -1.0f);
+
+		connect(outerLower, outerUpper, true);
+		connect(innerLower, innerUpper, false);
+		connect(rimOuter, rimInner, true);
+		for (int i = 0; i < segments; ++i)
+		{
+			const unsigned int next = (i + 1) % segments;
+			indices.push_back(floorCenter); indices.push_back(floorRing + next); indices.push_back(floorRing + i);
+			indices.push_back(bottomCenter); indices.push_back(bottomRing + i); indices.push_back(bottomRing + next);
+		}
+
+		const std::vector<fe::Vertex> colliderVertices = vertices;
+		const std::vector<unsigned int> colliderIndices = indices;
+
+		auto bowl = std::make_shared<fe::Object>();
+		bowl->name = "Bowl";
+		bowl->isStatic = true;
+		auto &mesh = bowl->EmplaceMesh<fe::Vertex>(std::move(vertices), std::move(indices));
+		mesh.SetColor(glm::vec4(0.72f, 0.84f, 0.92f, 1.0f));
+		bowl->color = glm::vec3(0.72f, 0.84f, 0.92f);
+
+		if (auto *physics = GetPhysicsFactory())
+		{
+			if (auto body = physics->CreateObject(colliderVertices, colliderIndices))
+				bowl->SetPhysicsObject(std::move(body));
+		}
+		return bowl;
+	}
+
 	void CreateTable()
 	{
 		if (!tableParts_.empty())
@@ -213,6 +306,9 @@ public:
 				addPart("TableLeg", {0.35f, 0.24f, 0.14f},
 					glm::vec3(legSize, legHeight, legSize),
 					glm::vec3(x, legHeight * 0.5f, z));
+
+		bowl_ = CreateBowl();
+		scene->AddObject(bowl_);
 	}
 
 	void PlaceTable(float floorY)
