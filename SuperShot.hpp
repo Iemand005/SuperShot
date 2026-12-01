@@ -539,7 +539,7 @@ public:
 		}
 
 		handModel_->SetPlacement(gripPos[0], handScale_);
-
+  
 		if (grabbed_)
 		{
 			const size_t i = static_cast<size_t>(grabbedHand_);
