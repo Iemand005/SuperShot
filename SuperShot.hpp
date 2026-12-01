@@ -520,7 +520,6 @@ public:
 				continue;
 			}
 			hand.cube->SetPosition(gripPos[i]);
-			handModel_->SetPlacement(gripPos[i], handScale_);
 			hand.cube->SetOrientation(gripRot[i]);
 
 			const bool holding = grabbed_ && grabbedHand_ == static_cast<int>(i);
@@ -538,6 +537,8 @@ public:
 			hand.touching = hit;
 			hand.cube->SetScale(glm::vec3(hand.scale));
 		}
+
+		handModel_->SetPlacement(gripPos[0], handScale_);
 
 		if (grabbed_)
 		{
