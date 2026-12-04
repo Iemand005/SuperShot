@@ -19,7 +19,7 @@
 #include <Object.hpp>
 #include <Character.hpp>
 #include <Primitives.hpp>
-#include <vr/OpenXR.hpp>
+#include <xr/OpenXR.hpp>
 
 #include "ChunkManager.hpp"
 #include "HandModel.hpp"
