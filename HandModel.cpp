@@ -1,8 +1,10 @@
 #define GLM_ENABLE_EXPERIMENTAL
 #include "HandModel.hpp"
 
+#include <cctype>
 #include <functional>
 #include <iostream>
+#include <string>
 #include <unordered_map>
 
 #include <glm/ext/quaternion_common.hpp>
@@ -249,7 +251,25 @@ HandModel::HandModel(const std::string& path)
 
 	if (data->animations_count > 0)
 	{
+		// Prefer the animation named "Grip" so the 0..1 slider drives it directly;
+		// fall back to the first animation when no such clip exists.
 		const cgltf_animation* animation = &data->animations[0];
+		for (cgltf_size a = 0; a < data->animations_count; ++a)
+		{
+			const char* name = data->animations[a].name;
+			if (!name)
+				continue;
+			const std::string clipName(name);
+			if (clipName.size() == 4 &&
+				std::tolower(static_cast<unsigned char>(clipName[0])) == 'g' &&
+				std::tolower(static_cast<unsigned char>(clipName[1])) == 'r' &&
+				std::tolower(static_cast<unsigned char>(clipName[2])) == 'i' &&
+				std::tolower(static_cast<unsigned char>(clipName[3])) == 'p')
+			{
+				animation = &data->animations[a];
+				break;
+			}
+		}
 		animationName_ = animation->name ? animation->name : "Animation";
 
 		for (cgltf_size a = 0; a < animation->channels_count; ++a)

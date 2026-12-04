@@ -110,7 +110,7 @@ public:
 
 	void LoadHandModel()
 	{
-		constexpr const char *handPath = "C:/Users/Lasse/3D Objects/HandTest.glb";
+		constexpr const char *handPath = "C:/Users/Lasse/3D Objects/Hand.glb";
 		handModel_ = std::make_unique<HandModel>(handPath);
 		if (!handModel_->IsLoaded())
 		{
@@ -844,7 +844,7 @@ public:
 		ImGui::Begin("Hand Grip");
 		if (!handModel_->IsLoaded())
 		{
-			ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "HandTest.glb failed to load");
+			ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Hand.glb failed to load");
 			ImGui::End();
 			return;
 		}
@@ -916,9 +916,9 @@ private:
 
 	std::unique_ptr<HandModel> handModel_;
 	float handGrip_ = 0.0f;
-	float handScale_ = 6.0f;
+	float handScale_ = 1.0f;
 	bool handFollowsTable_ = true;
-	float handHover_ = 0.9f;
+	float handHover_ = 0.2f;
 	glm::vec3 handPosition_{0.0f, 32.0f, 8.4f};
 
 	struct HandRig
