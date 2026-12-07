@@ -139,6 +139,7 @@ void HandModel::ApplySkin()
 				skinnedMesh.mesh->vertices[i].normal = skinnedMesh.restNormals[i];
 			}
 		}
-		skinnedMesh.mesh->CopyToGPU();
+		if (skinnedMesh.mesh->GetDevice())
+			skinnedMesh.mesh->CopyToGPU();
 	}
 }
