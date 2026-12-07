@@ -7,9 +7,9 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
-#include <fe/ModelLoader.hpp>
-#include <fe/Mesh.hpp>
-#include <fe/Object.hpp>
+#include <ModelLoader.hpp>
+#include <Mesh.hpp>
+#include <Object.hpp>
 
 // Hand model loaded from a glTF/GLB file.  Shares the GLB-parsing code
 // with ModelLoader::LoadModel (the heavy lifting is shared; HandModel keeps
