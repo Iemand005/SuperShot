@@ -7,6 +7,9 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <Object.hpp>
+#include <Mesh.hpp>
+
 // Hand model loaded from a glTF/GLB file.
 // The GLB-parsing and skinning logic is shared with ModelLoader,
 // but HandModel keeps its own skinning state to avoid include dependency issues.
@@ -33,8 +36,6 @@ public:
 	void SetPlacement(const glm::vec3& position, float scale);
 
 private:
-	struct fe::Mesh;
-	struct fe::Vertex;
 
 	struct SkinnedMesh
 	{

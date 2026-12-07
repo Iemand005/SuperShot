@@ -2,14 +2,6 @@
 
 #include <glm/gtc/type_ptr.hpp>
 
-// Forward declare fe types used by the engine's Mesh/Object headers.
-// These are defined in FenixEngine src and included via the build's include paths.
-namespace fe {
-	class Object;
-	class Mesh;
-	class Vertex;
-}
-
 // Hand model loaded from a glTF/GLB file.
 // The GLB-parsing and skinning logic concept is shared with ModelLoader,
 // but HandModel keeps its own skinning state to avoid include dependency issues.
@@ -27,20 +19,6 @@ HandModel::HandModel(const std::string& path)
 	root_ = root;
 	loaded_ = true;
 }
-
-bool HandModel::IsLoaded() const { return loaded_; }
-
-std::shared_ptr<fe::Object> HandModel::GetRoot() const { return root_; }
-
-const std::string& HandModel::GetArmatureName() const { return armatureName_; }
-
-const std::vector<std::string>& HandModel::GetBoneNames() const { return boneNames_; }
-
-const std::string& HandModel::GetAnimationName() const { return animationName_; }
-
-float HandModel::GetDuration() const { return duration_; }
-
-float HandModel::GetGrip() const { return grip_; }
 
 void HandModel::SetGrip(float value)
 {

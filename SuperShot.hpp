@@ -111,14 +111,12 @@ public:
 	void LoadHandModel()
 	{
 		constexpr const char *handPath = "C:/Users/Lasse/3D Objects/Hand.glb";
-		fe::SkinData skin;
-		handModel_ = std::make_unique<HandModel>(handPath, &skin);
+		handModel_ = std::make_unique<HandModel>(handPath);
 		if (!handModel_->IsLoaded())
 		{
 			fe::LogToFile(std::string("Failed to load hand model: ") + handPath);
 			return;
 		}
-		// Shared skeleton data is now in *skin (bones, inverse-bind matrices, channels).
 		if (tableFloorY_ >= 0.0f && handFollowsTable_)
 			PlaceHandAboveTable();
 		else
@@ -578,7 +576,7 @@ public:
 			}
 			// Haptic feedback when laser first hits an object.
 			if (laserHit_ && !laserHitPrev_) {
-				GetOpenXR().TriggerHaptic(XRHand::Right, 0.5f, 0.1f);
+				GetOpenXR().TriggerHaptic(fe::OpenXR::Hand::Right, 0.5f, 0.1f);
 			}
 			laserHitPrev_ = laserHit_;
 			laserEnd_ = laserOrigin_ + laserDir_ * closest;
