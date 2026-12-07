@@ -1,110 +1,143 @@
 #include "HandModel.hpp"
 
-#include <glm/gtc/type_ptr.hpp>
+#include <algorithm>
+#include <iostream>
 
-// Hand model loaded from a glTF/GLB file.
-// The GLB-parsing and skinning logic concept is shared with ModelLoader,
-// but HandModel keeps its own skinning state to avoid include dependency issues.
+namespace {
+
+bool HasRenderableMesh(const fe::Object& object)
+{
+	if (!object.meshes.empty())
+		return true;
+	for (const auto& child : object.children)
+		if (HasRenderableMesh(*child))
+			return true;
+	return false;
+}
+
+}
+
 HandModel::HandModel(const std::string& path)
 {
-	// Simplified loading approach - in full integration ModelLoader::LoadModel
-	// would be called here to populate the skeleton/animation data.
-	// For now, set up default hand state.
-	auto root = std::make_shared<fe::Object>();
-	root->name = "Hand";
-	root->state.position = glm::vec3(0.0f);
-	root->state.orientation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f); // identity quat
-	root->state.scale = glm::vec3(1.0f);
+	fe::SkinData skin;
+	root_ = fe::ModelLoader::LoadModel(path, &skin);
+	if (!root_ || !HasRenderableMesh(*root_))
+	{
+		std::cerr << "[HandModel] No renderable geometry in " << path << std::endl;
+		root_.reset();
+		return;
+	}
 
-	root_ = root;
+	armatureName_ = std::move(skin.armatureName);
+	animationName_ = std::move(skin.animationName);
+	boneNames_ = std::move(skin.boneNames);
+	bones_ = std::move(skin.boneNodes);
+	inverseBindMatrices_ = std::move(skin.inverseBindMatrices);
+	channels_ = std::move(skin.channels);
+	skinnedMeshes_ = std::move(skin.skinnedMeshes);
+	skinMatrices_.resize(bones_.size(), glm::mat4(1.0f));
+	for (const auto& channel : channels_)
+		duration_ = std::max(duration_, channel.duration);
+
 	loaded_ = true;
+	ApplySkin();
 }
 
 void HandModel::SetGrip(float value)
 {
 	grip_ = glm::clamp(value, 0.0f, 1.0f);
-	if (!loaded_) return;
-
-	// Simple grip handling - in full integration, this would sample animation channels
-	// from the shared ModelLoader SkinData.
-	if (channels_.empty()) return;
+	if (!loaded_)
+		return;
 
 	const float t = grip_ * duration_;
-	size_t i = 0;
-	while (i + 1 < channels_[0].times.size() && channels_[0].times[i + 1] < t)
-		++i;
-
-	const size_t next = std::min(i + 1, channels_[0].times.size() - 1);
-	const float t0 = channels_[0].times[i];
-	const float t1 = channels_[0].times[next];
-	const float amount = t1 > t0 ? glm::clamp((t - t0) / (t1 - t0), 0.0f, 1.0f) : 0.0f;
-
-	switch (channels_[0].path)
+	for (auto& channel : channels_)
 	{
-	case 0: // translation
-		if (channels_[0].target) {
-			channels_[0].target->state.position = glm::mix(channels_[0].translations[i], channels_[0].translations[next], amount);
-		}
-		break;
-	case 1: // rotation
-		if (channels_[0].target) {
-			channels_[0].target->state.orientation = glm::slerp(channels_[0].rotations[i], channels_[0].rotations[next], amount);
-		}
-		break;
-	case 2: // scale
-		if (channels_[0].target) {
-			channels_[0].target->state.scale = glm::mix(channels_[0].scales[i], channels_[0].scales[next], amount);
-		}
-		break;
-	default: break;
+		if (!channel.target || channel.times.empty())
+			continue;
+		const size_t last = channel.times.size() - 1;
+		size_t i = 0;
+		while (i < last && channel.times[i + 1] < t)
+			++i;
+		const size_t next = std::min(i + 1, last);
+		const float t0 = channel.times[i];
+		const float t1 = channel.times[next];
+		const float amount = t1 > t0
+			? glm::clamp((t - t0) / (t1 - t0), 0.0f, 1.0f)
+			: 0.0f;
+
+		if (channel.path == 0 && channel.translations.size() > next)
+			channel.target->state.position = glm::mix(channel.translations[i], channel.translations[next], amount);
+		else if (channel.path == 1 && channel.rotations.size() > next)
+			channel.target->state.orientation = glm::slerp(channel.rotations[i], channel.rotations[next], amount);
+		else if (channel.path == 2 && channel.scales.size() > next)
+			channel.target->state.scale = glm::mix(channel.scales[i], channel.scales[next], amount);
+		channel.target->modelMatrixDirty = true;
 	}
 
-	for (fe::Object* node : nodes_) node->modelMatrixDirty = true;
 	root_->modelMatrixDirty = true;
-
 	ApplySkin();
 }
 
 void HandModel::SetPlacement(const glm::vec3& position, float scale)
 {
-	if (!root_) return;
+	if (!root_)
+		return;
 	root_->SetPosition(position);
 	root_->SetScale(glm::vec3(scale));
 	root_->modelMatrixDirty = true;
-	// Apply grip even if just setting placement.
 	SetGrip(grip_);
 }
 
 void HandModel::ApplySkin()
 {
-	if (bones_.empty() || skinnedMeshes_.empty()) return;
+	if (bones_.empty() || skinnedMeshes_.empty())
+		return;
 
 	const glm::mat4 rootInverse = glm::inverse(root_->GetModelMatrix());
 	for (size_t i = 0; i < bones_.size(); ++i)
-		skinMatrices_[i] = rootInverse * bones_[i]->GetModelMatrix() * inverseBindMatrices_[i];
-
-	for (SkinnedMesh& skinnedMesh : skinnedMeshes_)
 	{
-		if (!skinnedMesh.mesh) continue;
+		if (!bones_[i] || i >= inverseBindMatrices_.size())
+			continue;
+		skinMatrices_[i] = rootInverse * bones_[i]->GetModelMatrix() * inverseBindMatrices_[i];
+	}
+
+	for (fe::SkinData::SkinnedMesh& skinnedMesh : skinnedMeshes_)
+	{
+		if (!skinnedMesh.mesh)
+			continue;
 
 		for (size_t i = 0; i < skinnedMesh.restPositions.size(); ++i)
 		{
 			glm::vec4 position(0.0f);
 			glm::vec4 normal(0.0f);
+			float totalWeight = 0.0f;
 			const glm::uvec4& jointIndices = skinnedMesh.jointIndices[i];
 			const glm::vec4& weights = skinnedMesh.weights[i];
 			for (int influence = 0; influence < 4; ++influence)
 			{
 				const float weight = weights[influence];
 				const unsigned int joint = jointIndices[influence];
-				if (weight <= 0.0f || joint >= skinMatrices_.size()) continue;
+				if (weight <= 0.0f || joint >= skinMatrices_.size())
+					continue;
 
 				const glm::mat4& matrix = skinMatrices_[joint];
 				position += weight * (matrix * glm::vec4(skinnedMesh.restPositions[i], 1.0f));
 				normal += weight * glm::vec4(glm::mat3(matrix) * skinnedMesh.restNormals[i], 0.0f);
+				totalWeight += weight;
 			}
-			skinnedMesh.mesh->vertices[i].position = glm::vec3(position);
-			skinnedMesh.mesh->vertices[i].normal = glm::normalize(glm::vec3(normal));
+			if (totalWeight > 0.0f)
+			{
+				skinnedMesh.mesh->vertices[i].position = glm::vec3(position) / totalWeight;
+				const glm::vec3 skinnedNormal = glm::vec3(normal);
+				skinnedMesh.mesh->vertices[i].normal = glm::dot(skinnedNormal, skinnedNormal) > 1e-8f
+					? glm::normalize(skinnedNormal)
+					: skinnedMesh.restNormals[i];
+			}
+			else
+			{
+				skinnedMesh.mesh->vertices[i].position = skinnedMesh.restPositions[i];
+				skinnedMesh.mesh->vertices[i].normal = skinnedMesh.restNormals[i];
+			}
 		}
 		skinnedMesh.mesh->CopyToGPU();
 	}

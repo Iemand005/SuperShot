@@ -110,7 +110,7 @@ public:
 
 	void LoadHandModel()
 	{
-		constexpr const char *handPath = "C:/Users/Lasse/3D Objects/Hand.glb";
+		constexpr const char *handPath = "resources/Hand.glb";
 		handModel_ = std::make_unique<HandModel>(handPath);
 		if (!handModel_->IsLoaded())
 		{
@@ -584,15 +584,14 @@ public:
 			laserHitPrev_ = false;
 		}
 
-		// Make the hand model follow the right controller, aligned to the pointer/aim
-		// direction. Squeeze drives grip animation.
+		// Keep the hand at the controller grip; the separate aim pose drives the laser.
 		if (handModel_ && handModel_->IsLoaded()) {
 			auto handRoot = handModel_->GetRoot();
-			const bool active = useAim || poseActive[1];
+			const bool active = poseActive[1];
 			handRoot->visible = active;
 			if (active) {
-				handRoot->SetPosition(aimPos);
-				handRoot->SetOrientation(aimRot);
+				handRoot->SetPosition(gripPos[1]);
+				handRoot->SetOrientation(gripRot[1]);
 				handRoot->SetScale(glm::vec3(handScale_));
 				handRoot->modelMatrixDirty = true;
 			}
@@ -1058,7 +1057,7 @@ private:
 	std::unique_ptr<ChunkBatcher> chunkBatcher_;
 #endif
 	glm::ivec2 playerCenter_{0, 0};
-	int chunkLoadDistance = 6;
+	int chunkLoadDistance = 12;
 	int chunkOutgenDistance = 1;
 	int physicsDistance = 2;
 

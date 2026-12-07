@@ -9,6 +9,7 @@
 
 #include <Object.hpp>
 #include <Mesh.hpp>
+#include "ModelLoader.hpp"
 
 // Hand model loaded from a glTF/GLB file.
 // The GLB-parsing and skinning logic is shared with ModelLoader,
@@ -36,40 +37,17 @@ public:
 	void SetPlacement(const glm::vec3& position, float scale);
 
 private:
-
-	struct SkinnedMesh
-	{
-		fe::Mesh<fe::Vertex>* mesh = nullptr;
-		std::vector<glm::vec3> restPositions;
-		std::vector<glm::vec3> restNormals;
-		std::vector<glm::uvec4> jointIndices;
-		std::vector<glm::vec4> weights;
-	};
-
 	bool loaded_ = false;
 	std::shared_ptr<fe::Object> root_;
 	std::string armatureName_;
 	std::string animationName_;
 	std::vector<std::string> boneNames_;
 
-	std::vector<fe::Object*> nodes_;
 	std::vector<fe::Object*> bones_;
 	std::vector<glm::mat4> inverseBindMatrices_;
 	std::vector<glm::mat4> skinMatrices_;
-
-	struct AnimationChannel
-	{
-		fe::Object* target = nullptr;
-		int path = 0; // 0=translation, 1=rotation, 2=scale
-		std::vector<float> times;
-		std::vector<glm::vec3> translations;
-		std::vector<glm::quat> rotations;
-		std::vector<glm::vec3> scales;
-		float duration = 0.0f;
-	};
-	std::vector<AnimationChannel> channels_;
-
-	std::vector<SkinnedMesh> skinnedMeshes_;
+	std::vector<fe::SkinData::AnimationChannel> channels_;
+	std::vector<fe::SkinData::SkinnedMesh> skinnedMeshes_;
 
 	float duration_ = 0.0f;
 	float grip_ = 0.0f;
