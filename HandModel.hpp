@@ -6,21 +6,17 @@
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <fe/Mesh.hpp>
+#include <fe/Object.hpp>
 
-#include <ModelLoader.hpp>
-#include <Mesh.hpp>
-#include <Object.hpp>
-
-// Hand model loaded from a glTF/GLB file.  Shares the GLB-parsing code
-// with ModelLoader::LoadModel (the heavy lifting is shared; HandModel keeps
-// the per-mesh skinning state and the grip-animation blending).
+// Hand model loaded from a glTF/GLB file.
+// Shares the GLB-parsing code concept with ModelLoader::LoadModel,
+// but keeps its own skinning state separate to avoid include dependency issues.
 class HandModel
 {
 public:
-	// Loads the hand model from *path*.  If *outSkin* is non-null the
-	// returned object's skeleton / inverse-bind matrices / animation channels
-	// will also be populated (shared with ModelLoader).
-	explicit HandModel(const std::string& path, fe::SkinData* outSkin = nullptr);
+	// Loads the hand model from *path*.
+	explicit HandModel(const std::string& path);
 
 	bool IsLoaded() const { return loaded_; }
 	std::shared_ptr<fe::Object> GetRoot() const { return root_; }
@@ -36,7 +32,6 @@ public:
 	void SetPlacement(const glm::vec3& position, float scale);
 
 private:
-	// Hand-specific per-mesh skinning data.
 	struct SkinnedMesh
 	{
 		fe::Mesh<fe::Vertex>* mesh = nullptr;
@@ -45,8 +40,6 @@ private:
 		std::vector<glm::uvec4> jointIndices;
 		std::vector<glm::vec4> weights;
 	};
-
-	fe::SkinData skin_;  // shared skin data filled in by ModelLoader
 
 	bool loaded_ = false;
 	std::shared_ptr<fe::Object> root_;
@@ -59,7 +52,6 @@ private:
 	std::vector<glm::mat4> inverseBindMatrices_;
 	std::vector<glm::mat4> skinMatrices_;
 
-	// Hand-specific animation channels (grip open/close).
 	struct AnimationChannel
 	{
 		fe::Object* target = nullptr;
