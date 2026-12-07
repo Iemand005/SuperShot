@@ -14,7 +14,7 @@ HandModel::HandModel(const std::string& path, fe::SkinData* outSkin)
 
 	root_ = root;
 
-	// Populate hand‑specific fields from the shared skin data.
+	// Populate hand-specific fields from the shared skin data.
 	if (skin_.bones.size() > 0)
 	{
 		bones_ = std::vector<fe::Object*>(skin_.bones.begin(), skin_.bones.end());
@@ -25,12 +25,6 @@ HandModel::HandModel(const std::string& path, fe::SkinData* outSkin)
 		// Copy animation channels (the "Grip" clip).
 		channels_ = skin_.channels;
 		duration_ = skin_.channels.empty() ? 0.0f : skin_.channels[0].duration;
-	}
-
-	// If the caller wants the shared SkinData, give it to them now.
-	if (outSkin)
-	{
-		*outSkin = skin_;
 	}
 
 	loaded_ = true;
@@ -56,9 +50,6 @@ void HandModel::SetGrip(float value)
 	if (!loaded_) return;
 
 	// Sample the grip animation (first channel, path == 1 rotation usually).
-	// This is a very simple linear blend between the two closest keyframes;
-	// the real HandModel.cpp had a more sophisticated sampler, but we keep
-	// the same interface here.
 	if (channels_.empty()) return;
 
 	const float t = grip_ * duration_;

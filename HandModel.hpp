@@ -4,19 +4,21 @@
 #include <string>
 #include <vector>
 
-#include <fe/Mesh.hpp>
-#include <fe/ModelLoader.hpp>
-#include <fe/Object.hpp>
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
-// Hand model loaded from a glTF/GLB file.  Shares the GLB‑parsing code
+#include <fe/ModelLoader.hpp>
+#include <fe/Mesh.hpp>
+#include <fe/Object.hpp>
+
+// Hand model loaded from a glTF/GLB file.  Shares the GLB-parsing code
 // with ModelLoader::LoadModel (the heavy lifting is shared; HandModel keeps
-// the per‑mesh skinning state and the grip‑animation blending).
+// the per-mesh skinning state and the grip-animation blending).
 class HandModel
 {
 public:
-	// Loads the hand model from *path*.  If *outSkin* is non‑null the
-	// returned object’s skeleton / inverse‑bind matrices / animation channels
+	// Loads the hand model from *path*.  If *outSkin* is non-null the
+	// returned object's skeleton / inverse-bind matrices / animation channels
 	// will also be populated (shared with ModelLoader).
 	explicit HandModel(const std::string& path, fe::SkinData* outSkin = nullptr);
 
@@ -34,11 +36,7 @@ public:
 	void SetPlacement(const glm::vec3& position, float scale);
 
 private:
-	// Shared skin data filled in by ModelLoader.
-	fe::SkinData skin_;
-
-	// Hand‑specific per‑mesh skinning data (kept separate so the engine’s
-	// mesh format doesn’t leak into the loader).
+	// Hand-specific per-mesh skinning data.
 	struct SkinnedMesh
 	{
 		fe::Mesh<fe::Vertex>* mesh = nullptr;
@@ -47,6 +45,8 @@ private:
 		std::vector<glm::uvec4> jointIndices;
 		std::vector<glm::vec4> weights;
 	};
+
+	fe::SkinData skin_;  // shared skin data filled in by ModelLoader
 
 	bool loaded_ = false;
 	std::shared_ptr<fe::Object> root_;
@@ -58,6 +58,8 @@ private:
 	std::vector<fe::Object*> bones_;
 	std::vector<glm::mat4> inverseBindMatrices_;
 	std::vector<glm::mat4> skinMatrices_;
+
+	// Hand-specific animation channels (grip open/close).
 	struct AnimationChannel
 	{
 		fe::Object* target = nullptr;
@@ -70,6 +72,10 @@ private:
 	};
 	std::vector<AnimationChannel> channels_;
 
+	std::vector<SkinnedMesh> skinnedMeshes_;
+
 	float duration_ = 0.0f;
 	float grip_ = 0.0f;
+
+	void ApplySkin();
 };
