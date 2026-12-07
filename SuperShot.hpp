@@ -551,13 +551,9 @@ public:
 		const glm::vec3 aimPos = useAim ? input.rightAimPosition : gripPos[1];
 		const glm::quat aimRot = useAim ? input.rightAimOrientation : gripRot[1];
 		if (useAim || poseActive[1]) {
-			// Smooth pose with exponential moving average to reduce jitter.
-			laserEMAOrigin_ = laserEMAAlpha_ * aimPos + (1.0f - laserEMAAlpha_) * laserEMAOrigin_;
-			laserEMADir_ = laserEMAAlpha_ * glm::normalize(aimRot * glm::vec3(0.0f, 0.0f, -1.0f)) + (1.0f - laserEMAAlpha_) * laserEMADir_;
-
 			laserActive_ = true;
-			laserOrigin_ = laserEMAOrigin_;
-			laserDir_ = laserEMADir_;
+			laserOrigin_ = aimPos;
+			laserDir_ = glm::normalize(aimRot * glm::vec3(0.0f, 0.0f, -1.0f));
 			float closest = laserMaxDistance_;
 			for (const auto& object : grabbable_) {
 				if (!object) continue;
@@ -1015,11 +1011,6 @@ private:
 	std::shared_ptr<fe::Object> laserHitObject_;
 	bool grabbedByLaser_ = false;
 	float grabLaserDistance_ = 1.0f;
-
-	// Exponential moving average smoothing for laser pose (reduces jitter).
-	float laserEMAAlpha_ = 0.2f;
-	glm::vec3 laserEMAOrigin_{0.0f};
-	glm::vec3 laserEMADir_{0.0f, 0.0f, -1.0f};
 
 	struct HandRig
 	{
