@@ -139,6 +139,7 @@ void HandModel::ApplySkin()
 				skinnedMesh.mesh->vertices[i].normal = skinnedMesh.restNormals[i];
 			}
 		}
+		// Avoid creating fallback OpenGL buffers before the renderer selects its backend.
 		if (skinnedMesh.mesh->GetDevice())
 			skinnedMesh.mesh->CopyToGPU();
 	}
