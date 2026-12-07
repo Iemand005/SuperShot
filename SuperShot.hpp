@@ -111,12 +111,14 @@ public:
 	void LoadHandModel()
 	{
 		constexpr const char *handPath = "C:/Users/Lasse/3D Objects/Hand.glb";
-		handModel_ = std::make_unique<HandModel>(handPath);
+		fe::SkinData skin;
+		handModel_ = std::make_unique<HandModel>(handPath, &skin);
 		if (!handModel_->IsLoaded())
 		{
 			fe::LogToFile(std::string("Failed to load hand model: ") + handPath);
 			return;
 		}
+		// Shared skeleton data is now in *skin (bones, inverse-bind matrices, channels).
 		if (tableFloorY_ >= 0.0f && handFollowsTable_)
 			PlaceHandAboveTable();
 		else

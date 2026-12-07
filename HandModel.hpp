@@ -1,25 +1,24 @@
 #pragma once
 
-#include <array>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include <fe/Mesh.hpp>
+#include <fe/ModelLoader.hpp>
+#include <fe/Object.hpp>
 #include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
 
-#include <Object.hpp>
-#include <Mesh.hpp>
-
-// Loads a glTF/GLB hand model with its skin (armature) and first animation,
-// and exposes the animation as a 0..1 "grip" value (0 = open, 1 = closed).
-//
-// The engine's meshes do not support GPU skinning, so the skeleton is applied
-// to the vertices on the CPU whenever the grip value changes.
+// Hand model loaded from a glTF/GLB file.  Shares the GLB‑parsing code
+// with ModelLoader::LoadModel (the heavy lifting is shared; HandModel keeps
+// the per‑mesh skinning state and the grip‑animation blending).
 class HandModel
 {
 public:
-	explicit HandModel(const std::string& path);
+	// Loads the hand model from *path*.  If *outSkin* is non‑null the
+	// returned object’s skeleton / inverse‑bind matrices / animation channels
+	// will also be populated (shared with ModelLoader).
+	explicit HandModel(const std::string& path, fe::SkinData* outSkin = nullptr);
 
 	bool IsLoaded() const { return loaded_; }
 	std::shared_ptr<fe::Object> GetRoot() const { return root_; }
@@ -35,16 +34,11 @@ public:
 	void SetPlacement(const glm::vec3& position, float scale);
 
 private:
-	struct AnimationChannel
-	{
-		fe::Object* target = nullptr;
-		int path = 0; // 0 = translation, 1 = rotation, 2 = scale
-		std::vector<float> times;
-		std::vector<glm::vec3> translations;
-		std::vector<glm::quat> rotations;
-		std::vector<glm::vec3> scales;
-	};
+	// Shared skin data filled in by ModelLoader.
+	fe::SkinData skin_;
 
+	// Hand‑specific per‑mesh skinning data (kept separate so the engine’s
+	// mesh format doesn’t leak into the loader).
 	struct SkinnedMesh
 	{
 		fe::Mesh<fe::Vertex>* mesh = nullptr;
@@ -54,8 +48,7 @@ private:
 		std::vector<glm::vec4> weights;
 	};
 
-	void ApplySkin();
-
+	bool loaded_ = false;
 	std::shared_ptr<fe::Object> root_;
 	std::string armatureName_;
 	std::string animationName_;
@@ -65,10 +58,18 @@ private:
 	std::vector<fe::Object*> bones_;
 	std::vector<glm::mat4> inverseBindMatrices_;
 	std::vector<glm::mat4> skinMatrices_;
+	struct AnimationChannel
+	{
+		fe::Object* target = nullptr;
+		int path = 0; // 0=translation, 1=rotation, 2=scale
+		std::vector<float> times;
+		std::vector<glm::vec3> translations;
+		std::vector<glm::quat> rotations;
+		std::vector<glm::vec3> scales;
+		float duration = 0.0f;
+	};
 	std::vector<AnimationChannel> channels_;
-	std::vector<SkinnedMesh> skinnedMeshes_;
 
 	float duration_ = 0.0f;
 	float grip_ = 0.0f;
-	bool loaded_ = false;
 };
