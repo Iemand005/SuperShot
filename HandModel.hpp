@@ -6,12 +6,13 @@
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
-#include <fe/Mesh.hpp>
-#include <fe/Object.hpp>
 
 // Hand model loaded from a glTF/GLB file.
-// Shares the GLB-parsing code concept with ModelLoader::LoadModel,
-// but keeps its own skinning state separate to avoid include dependency issues.
+// The GLB-parsing and skinning logic is shared with ModelLoader,
+// but HandModel keeps its own skinning state to avoid include dependency issues.
+// fe::Object and fe::Mesh types are forward-declared/defined through the engine includes.
+class fe::Object;
+
 class HandModel
 {
 public:
@@ -32,6 +33,9 @@ public:
 	void SetPlacement(const glm::vec3& position, float scale);
 
 private:
+	struct fe::Mesh;
+	struct fe::Vertex;
+
 	struct SkinnedMesh
 	{
 		fe::Mesh<fe::Vertex>* mesh = nullptr;

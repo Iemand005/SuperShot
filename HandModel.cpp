@@ -2,19 +2,27 @@
 
 #include <glm/gtc/type_ptr.hpp>
 
+// Forward declare fe types used by the engine's Mesh/Object headers.
+// These are defined in FenixEngine src and included via the build's include paths.
+namespace fe {
+	class Object;
+	class Mesh;
+	class Vertex;
+}
+
+// Hand model loaded from a glTF/GLB file.
+// The GLB-parsing and skinning logic concept is shared with ModelLoader,
+// but HandModel keeps its own skinning state to avoid include dependency issues.
 HandModel::HandModel(const std::string& path)
 {
-	// Load the hand model from the GLB file using the existing loading approach.
-	// The ModelLoader integration is handled at the SuperShot level.
+	// Simplified loading approach - in full integration ModelLoader::LoadModel
+	// would be called here to populate the skeleton/animation data.
+	// For now, set up default hand state.
 	auto root = std::make_shared<fe::Object>();
-	root->name = "GLB Hand";
-
-	// Simplified loading - in a full integration, ModelLoader::LoadModel would be called here.
-	// For now, set up default state.
-	root->state.position = glm::vec3(0.0f);
-	root->state.orientation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-	root->state.scale = glm::vec3(1.0f);
 	root->name = "Hand";
+	root->state.position = glm::vec3(0.0f);
+	root->state.orientation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f); // identity quat
+	root->state.scale = glm::vec3(1.0f);
 
 	root_ = root;
 	loaded_ = true;
@@ -40,6 +48,7 @@ void HandModel::SetGrip(float value)
 	if (!loaded_) return;
 
 	// Simple grip handling - in full integration, this would sample animation channels
+	// from the shared ModelLoader SkinData.
 	if (channels_.empty()) return;
 
 	const float t = grip_ * duration_;
