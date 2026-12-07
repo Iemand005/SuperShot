@@ -543,14 +543,47 @@ public:
 			hand.cube->SetScale(glm::vec3(hand.scale));
 		}
 
-		// Make the hand model follow the right controller (same pose as the orange cube)
-		// and drive the grip animation from the controller's squeeze amount.
+		// Pointer ray from the right controller aim pose (used for laser + distance grab).
+		laserActive_ = false;
+		laserHit_ = false;
+		laserHitObject_.reset();
+		const bool useAim = input.rightAimPoseActive;
+		const glm::vec3 aimPos = useAim ? input.rightAimPosition : gripPos[1];
+		const glm::quat aimRot = useAim ? input.rightAimOrientation : gripRot[1];
+		if (useAim || poseActive[1]) {
+			laserActive_ = true;
+			laserOrigin_ = aimPos;
+			laserDir_ = glm::normalize(aimRot * glm::vec3(0.0f, 0.0f, -1.0f));
+			float closest = laserMaxDistance_;
+			for (const auto& object : grabbable_) {
+				if (!object) continue;
+				const glm::vec3 oc = laserOrigin_ - object->state.position;
+				const float radius = ballRadius_ * object->state.scale.x;
+				const float b = glm::dot(oc, laserDir_);
+				const float c = glm::dot(oc, oc) - radius * radius;
+				const float h = b * b - c;
+				if (h < 0.0f) continue;
+				const float t = -b - std::sqrt(h);
+				if (t >= 0.0f && t < closest) {
+					closest = t;
+					laserHit_ = true;
+					laserHitObject_ = object;
+				}
+			}
+			laserEnd_ = laserOrigin_ + laserDir_ * closest;
+		}
+
+		// Make the hand model follow the right controller, aligned to the pointer/aim
+		// direction. Rotate 90deg around X so fingers point forward (not up).
+		// Squeeze drives grip animation.
 		if (handModel_ && handModel_->IsLoaded()) {
 			auto handRoot = handModel_->GetRoot();
-			handRoot->visible = poseActive[1];
-			if (poseActive[1]) {
-				handRoot->SetPosition(gripPos[1]);
-				handRoot->SetOrientation(gripRot[1]);
+			const bool active = useAim || poseActive[1];
+			handRoot->visible = active;
+			if (active) {
+				static const glm::quat handOffset = glm::angleAxis(glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+				handRoot->SetPosition(aimPos);
+				handRoot->SetOrientation(aimRot * handOffset);
 				handRoot->SetScale(glm::vec3(handScale_));
 				handRoot->modelMatrixDirty = true;
 			}
@@ -564,8 +597,13 @@ public:
 				ReleaseGrabbedObject();
 			else
 			{
-				const glm::vec3 position = gripPos[i] + gripRot[i] * grabOffset_;
-				const glm::quat rotation = gripRot[i] * grabRotation_;
+				// When grabbed via laser, keep the object at the hit distance along the ray.
+				const glm::vec3 holdPos = (grabbedByLaser_ && laserActive_)
+					? (laserOrigin_ + laserDir_ * grabLaserDistance_)
+					: gripPos[i];
+				const glm::quat holdRot = (grabbedByLaser_ && laserActive_) ? aimRot : gripRot[i];
+				const glm::vec3 position = holdPos + holdRot * grabOffset_;
+				const glm::quat rotation = holdRot * grabRotation_;
 				grabbed_->SetPosition(position);
 				grabbed_->SetOrientation(rotation);
 				if (grabbed_->physicsObject)
@@ -578,24 +616,34 @@ public:
 		}
 
 		for (size_t i = 0; i < 2; ++i)
-			if (gripDown[i] && poseActive[i])
-				if (auto object = findTouched(gripPos[i], hands_[i].scale))
+			if (gripDown[i] && poseActive[i]) {
+				std::shared_ptr<fe::Object> object = findTouched(gripPos[i], hands_[i].scale);
+				bool byLaser = false;
+				if (!object && i == 1 && laserHit_ && laserHitObject_) {
+					object = laserHitObject_;
+					byLaser = true;
+				}
+				if (object)
 				{
-					GrabObject(object, static_cast<int>(i), gripPos[i], gripRot[i]);
+					GrabObject(object, static_cast<int>(i), byLaser ? (laserOrigin_ + laserDir_ * grabLaserDistance_) : gripPos[i],
+						byLaser ? aimRot : gripRot[i], byLaser);
 					break;
 				}
+			}
 
 
 	}
 
 	void GrabObject(const std::shared_ptr<fe::Object> &object, int handIndex,
-		const glm::vec3 &handPos, const glm::quat &handRot)
+		const glm::vec3 &handPos, const glm::quat &handRot, bool byLaser = false)
 	{
 		if (!object)
 			return;
 		const glm::quat inverse = glm::inverse(handRot);
 		grabbed_ = object;
 		grabbedHand_ = handIndex;
+		grabbedByLaser_ = byLaser;
+		grabLaserDistance_ = glm::clamp(glm::length(object->state.position - laserOrigin_), 0.2f, laserMaxDistance_);
 		grabOffset_ = inverse * (object->state.position - handPos);
 		grabRotation_ = inverse * object->state.orientation;
 		grabWasStatic_ = object->isStatic;
@@ -607,6 +655,7 @@ public:
 	{
 		if (!grabbed_)
 			return;
+		grabbedByLaser_ = false;
 		if (grabbed_->physicsObject)
 		{
 			grabbed_->physicsObject->SetPosition(grabbed_->state.position);
@@ -719,6 +768,15 @@ public:
 			chunkBatcher_->Draw();
 		}
 #endif
+		// Render a pointer/laser line from the right controller aim pose.
+		if (laserActive_ && renderDevice && camera) {
+			const glm::vec4 color = laserHit_ ? glm::vec4(0.2f, 1.0f, 0.4f, 1.0f) : glm::vec4(1.0f, 0.3f, 0.2f, 1.0f);
+			const float verts[] = {
+				laserOrigin_.x, laserOrigin_.y, laserOrigin_.z, color.r, color.g, color.b, color.a,
+				laserEnd_.x,    laserEnd_.y,    laserEnd_.z,    color.r, color.g, color.b, color.a,
+			};
+			renderDevice->DrawDebugLines(verts, 2, camera->GetViewMatrix(), camera->GetProjectionMatrix());
+		}
 	}
 
 	void ProcessInput()
@@ -933,10 +991,21 @@ private:
 
 	std::unique_ptr<HandModel> handModel_;
 	float handGrip_ = 0.0f;
-	float handScale_ = 1.0f;
+	float handScale_ = 0.1f;
 	bool handFollowsTable_ = true;
 	float handHover_ = 0.2f;
 	glm::vec3 handPosition_{0.0f, 32.0f, 8.4f};
+
+	// Pointer/laser state (right controller aim pose)
+	bool laserActive_ = false;
+	bool laserHit_ = false;
+	glm::vec3 laserOrigin_{0.0f};
+	glm::vec3 laserDir_{0.0f, 0.0f, -1.0f};
+	glm::vec3 laserEnd_{0.0f};
+	float laserMaxDistance_ = 12.0f;
+	std::shared_ptr<fe::Object> laserHitObject_;
+	bool grabbedByLaser_ = false;
+	float grabLaserDistance_ = 1.0f;
 
 	struct HandRig
 	{
