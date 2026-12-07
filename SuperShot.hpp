@@ -436,8 +436,13 @@ public:
 
 	void HandleXRInputs()
 	{
-		if (GetOpenXR().ConsumeButtonPress(fe::OpenXR::Button::X))
+		auto &xr = GetOpenXR();
+		if (xr.ConsumeButtonPress(fe::OpenXR::Button::X))
 			SpawnSphere();
+
+		// A on the right controller jumps, same as Space on desktop.
+		if (player && xr.IsButtonHeld(fe::OpenXR::Button::A))
+			player->Move(fe::Direction::Up, camera.get());
 	}
 
 	void SpawnSphere()
@@ -538,7 +543,19 @@ public:
 			hand.cube->SetScale(glm::vec3(hand.scale));
 		}
 
-		// handModel_->SetPlacement(gripPos[0], handScale_);
+		// Make the hand model follow the right controller (same pose as the orange cube)
+		// and drive the grip animation from the controller's squeeze amount.
+		if (handModel_ && handModel_->IsLoaded()) {
+			auto handRoot = handModel_->GetRoot();
+			handRoot->visible = poseActive[1];
+			if (poseActive[1]) {
+				handRoot->SetPosition(gripPos[1]);
+				handRoot->SetOrientation(gripRot[1]);
+				handRoot->SetScale(glm::vec3(handScale_));
+				handRoot->modelMatrixDirty = true;
+			}
+			handModel_->SetGrip(input.rightGripValue);
+		}
 
 		if (grabbed_)
 		{

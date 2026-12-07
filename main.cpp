@@ -18,6 +18,16 @@
 #include "Android.hpp"
 #endif
 
+// Hint Windows/NVIDIA/AMD hybrid graphics drivers to prefer the discrete GPU.
+// This helps avoid the game rendering on the iGPU while SteamVR/compositor runs
+// on the dGPU (which can cause OpenVR TextureIsOnWrongDevice).
+#if defined(_WIN32)
+extern "C" {
+	__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+	__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
+
 namespace {
 
 bool DefaultUseVulkan()
