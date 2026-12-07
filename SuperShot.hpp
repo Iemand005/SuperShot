@@ -551,9 +551,13 @@ public:
 		const glm::vec3 aimPos = useAim ? input.rightAimPosition : gripPos[1];
 		const glm::quat aimRot = useAim ? input.rightAimOrientation : gripRot[1];
 		if (useAim || poseActive[1]) {
+			// Smooth pose with exponential moving average to reduce jitter.
+			laserEMAOrigin_ = laserEMAAlpha_ * aimPos + (1.0f - laserEMAAlpha_) * laserEMAOrigin_;
+			laserEMADir_ = laserEMAAlpha_ * glm::normalize(aimRot * glm::vec3(0.0f, 0.0f, -1.0f)) + (1.0f - laserEMAAlpha_) * laserEMADir_;
+
 			laserActive_ = true;
-			laserOrigin_ = aimPos;
-			laserDir_ = glm::normalize(aimRot * glm::vec3(0.0f, 0.0f, -1.0f));
+			laserOrigin_ = laserEMAOrigin_;
+			laserDir_ = laserEMADir_;
 			float closest = laserMaxDistance_;
 			for (const auto& object : grabbable_) {
 				if (!object) continue;
@@ -570,20 +574,25 @@ public:
 					laserHitObject_ = object;
 				}
 			}
+			// Haptic feedback when laser first hits an object.
+			if (laserHit_ && !laserHitPrev_) {
+				GetOpenXR().TriggerHaptic(XRHand::Right, 0.5f, 0.1f);
+			}
+			laserHitPrev_ = laserHit_;
 			laserEnd_ = laserOrigin_ + laserDir_ * closest;
+		} else {
+			laserHitPrev_ = false;
 		}
 
 		// Make the hand model follow the right controller, aligned to the pointer/aim
-		// direction. Rotate 90deg around X so fingers point forward (not up).
-		// Squeeze drives grip animation.
+		// direction. Squeeze drives grip animation.
 		if (handModel_ && handModel_->IsLoaded()) {
 			auto handRoot = handModel_->GetRoot();
 			const bool active = useAim || poseActive[1];
 			handRoot->visible = active;
 			if (active) {
-				static const glm::quat handOffset = glm::angleAxis(glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
 				handRoot->SetPosition(aimPos);
-				handRoot->SetOrientation(aimRot * handOffset);
+				handRoot->SetOrientation(aimRot);
 				handRoot->SetScale(glm::vec3(handScale_));
 				handRoot->modelMatrixDirty = true;
 			}
@@ -999,6 +1008,7 @@ private:
 	// Pointer/laser state (right controller aim pose)
 	bool laserActive_ = false;
 	bool laserHit_ = false;
+	bool laserHitPrev_ = false;
 	glm::vec3 laserOrigin_{0.0f};
 	glm::vec3 laserDir_{0.0f, 0.0f, -1.0f};
 	glm::vec3 laserEnd_{0.0f};
@@ -1006,6 +1016,11 @@ private:
 	std::shared_ptr<fe::Object> laserHitObject_;
 	bool grabbedByLaser_ = false;
 	float grabLaserDistance_ = 1.0f;
+
+	// Exponential moving average smoothing for laser pose (reduces jitter).
+	float laserEMAAlpha_ = 0.2f;
+	glm::vec3 laserEMAOrigin_{0.0f};
+	glm::vec3 laserEMADir_{0.0f, 0.0f, -1.0f};
 
 	struct HandRig
 	{
