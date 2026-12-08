@@ -33,7 +33,7 @@ namespace {
 bool DefaultUseVulkan()
 {
 #ifdef SUPERSHOT_USE_VULKAN
-	return true;
+	return false;
 #else
 	return false;
 #endif
