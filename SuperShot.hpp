@@ -588,7 +588,7 @@ public:
 			handRoot->visible = active;
 			if (active) {
 				handRoot->SetPosition(gripPos[1]);
-				const glm::quat handRotationOffset = glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+				const glm::quat handRotationOffset = glm::angleAxis(glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
 				handRoot->SetOrientation(gripRot[1] * handRotationOffset);
 				handRoot->SetScale(glm::vec3(handScale_));
 				handRoot->modelMatrixDirty = true;
