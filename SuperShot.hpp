@@ -829,11 +829,12 @@ public:
 	void drawUI() override
 	{
 		const bool showXR = IsInstanceValid();
-		if (!showDebugUI && !showXR && !handModel_)
+		const bool hasHandModel = (handModels_[0] && handModels_[0]->IsLoaded()) || (handModels_[1] && handModels_[1]->IsLoaded());
+		if (!showDebugUI && !showXR && !hasHandModel)
 			return;
 		BeginFrame();
 
-		if (handModel_)
+		if (hasHandModel)
 			DrawHandUI();
 		if (showXR)
 			DrawXRUI();
@@ -898,7 +899,8 @@ public:
 	void DrawHandUI()
 	{
 		ImGui::Begin("Hand Grip");
-		if (!handModel_->IsLoaded())
+		HandModel* debugHand = handModels_[1] ? handModels_[1].get() : handModels_[0].get();
+		if (!debugHand || !debugHand->IsLoaded())
 		{
 			ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Hand.glb failed to load");
 			ImGui::End();
@@ -906,7 +908,9 @@ public:
 		}
 
 		if (ImGui::SliderFloat("Grip (0 open - 1 closed)", &handGrip_, 0.0f, 1.0f, "%.3f"))
-			handModel_->SetGrip(handGrip_);
+		{
+			for (auto& model : handModels_) if (model) model->SetGrip(handGrip_);
+		}
 		ImGui::Text("Animation: %s (%.4fs)", handModel_->GetAnimationName().c_str(), handModel_->GetDuration());
 		ImGui::Text("Armature: %s - %zu bones / %zu joints",
 			handModel_->GetArmatureName().c_str(), handModel_->GetBoneNames().size(),
@@ -916,8 +920,8 @@ public:
 		{
 			if (handFollowsTable_)
 				PlaceHandAboveTable();
-			else
-				handModel_->SetPlacement(handPosition_, handScale_);
+			else if (handModels_[1])
+				handModels_[1]->SetPlacement(handPosition_, handScale_);
 		}
 
 		if (ImGui::Checkbox("Follow table (desktop)", &handFollowsTable_))
@@ -933,11 +937,11 @@ public:
 		}
 		else if (ImGui::DragFloat3("Position", glm::value_ptr(handPosition_), 0.05f))
 		{
-			handModel_->SetPlacement(handPosition_, handScale_);
+			if (handModels_[1]) handModels_[1]->SetPlacement(handPosition_, handScale_);
 		}
 
 		if (ImGui::CollapsingHeader("Bones"))
-			for (const std::string& bone : handModel_->GetBoneNames())
+			for (const std::string& bone : debugHand->GetBoneNames())
 				ImGui::BulletText("%s", bone.c_str());
 		ImGui::End();
 	}
