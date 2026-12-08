@@ -340,15 +340,6 @@ public:
 			PlaceHandAboveTable();
 	}
 
-	void PlaceHandAboveTable()
-	{
-		if (tableFloorY_ < 0.0f)
-			return;
-
-		handPosition_ = glm::vec3(0.0f, tableFloorY_ + tableTopSurfaceY + handHover_, 8.4f);
-		if (handModels_[1]) handModels_[1]->SetPlacement(handPosition_, handScale_);
-	}
-
 	void UpdateTablePlacement()
 	{
 		const int surface = std::max({
@@ -976,7 +967,6 @@ private:
 	std::unique_ptr<HandModel> handModels_[2];
 	float handGrip_ = 0.0f;
 	float handScale_ = 0.1f;
-	bool handFollowsTable_ = true;
 	float handHover_ = 0.2f;
 	glm::vec3 handPosition_{0.0f, 32.0f, 8.4f};
 
