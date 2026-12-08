@@ -1,6 +1,4 @@
 #pragma once
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 
 #include <algorithm>
 #include <cmath>
@@ -125,9 +123,8 @@ public:
 				+ ", armature: " + handModels_[i]->GetArmatureName()
 				+ ", bones: " + std::to_string(handModels_[i]->GetBoneNames().size()));
 		}
-		if (tableFloorY_ >= 0.0f && handFollowsTable_)
-			PlaceHandAboveTable();
-		else if (handModels_[1])
+		
+		if (handModels_[1])
 			handModels_[1]->SetPlacement(handPosition_, handScale_);
 	}
 
@@ -336,8 +333,6 @@ public:
 				bowl_->physicsObject->SetPosition(bowlCenter_);
 		}
 		tableFloorY_ = floorY;
-		if (handFollowsTable_ && !IsInstanceValid())
-			PlaceHandAboveTable();
 	}
 
 	void UpdateTablePlacement()
