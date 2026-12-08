@@ -212,11 +212,7 @@ public:
 		auto head = fe::Primitives::GenerateCube(1.0f);
 		for (auto& v : head.vertices) { v.position.x = v.position.x * 0.22f + 0.08f; v.position.y = v.position.y * 0.08f + 0.05f; v.position.z *= 0.35f; }
 		object->meshes.push_back(std::make_unique<fe::Mesh<fe::Vertex>>(std::move(head)));
-		object->boundingRadius = 0.0f;
-		for (const auto& mesh : object->meshes)
-		{
-			if (mesh) object->boundingRadius = std::max(object->boundingRadius, mesh->GetBoundingRadius());
-		}
+		object->boundingRadius = 0.9f; // approx. half-length of club for picking/culling
 
 		if (auto *physics = GetPhysicsFactory())
 		{
