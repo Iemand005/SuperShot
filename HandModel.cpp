@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <iostream>
 
-namespace {
-
 bool HasRenderableMesh(const fe::Object& object)
 {
 	if (!object.meshes.empty())
@@ -13,8 +11,6 @@ bool HasRenderableMesh(const fe::Object& object)
 		if (HasRenderableMesh(*child))
 			return true;
 	return false;
-}
-
 }
 
 HandModel::HandModel(const std::string& path)
