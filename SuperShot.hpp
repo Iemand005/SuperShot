@@ -191,9 +191,49 @@ public:
 		};
 		for (const auto &part : parts)
 		{
-			auto object = AddCube(part.name, part.color, 1.0f, base + part.offset);
-			object->state.scale = part.size;
+			AddSolidBox(part.name, part.color, part.size, base + part.offset);
 		}
+
+		SpawnGolfClub(base + glm::vec3(0.8f, 30.8f, 31.0f));
+	}
+
+	void SpawnGolfClub(const glm::vec3& position)
+	{
+		// Simple golf-club-like stick: shaft + head, built as one visual object.
+		// Uses a box physics collider approximating the whole club for grabbing/interaction.
+		auto object = std::make_shared<fe::Object>();
+		object->name = "GolfClub";
+		object->color = {0.75f, 0.75f, 0.78f};
+		object->state.position = position;
+		object->isStatic = false;
+
+		auto shaft = fe::Primitives::GenerateCube(1.0f);
+		shaft->Scale({0.06f, 1.2f, 0.06f});
+		shaft->Translate({0.0f, 0.6f, 0.0f});
+		shaft->color = {0.7f, 0.7f, 0.72f};
+		object->AddMesh(shaft);
+
+		auto head = fe::Primitives::GenerateCube(1.0f);
+		head->Scale({0.22f, 0.08f, 0.35f});
+		head->Translate({0.08f, 0.05f, 0.0f});
+		head->color = {0.2f, 0.2f, 0.22f};
+		object->AddMesh(head);
+
+		if (auto *physics = GetPhysicsFactory())
+		{
+			// Approximate collider for the whole club.
+			auto body = physics->CreateObject(glm::vec3(0.14f, 1.25f, 0.35f), true, true);
+			if (body)
+			{
+				body->SetPosition(position);
+				body->SetLinearVelocity(glm::vec3(0.0f));
+				body->SetAngularVelocity(glm::vec3(0.0f));
+				object->SetPhysicsObject(std::move(body));
+			}
+		}
+
+		scene->AddObject(object);
+		grabbable_.push_back(object);
 	}
 
 	std::shared_ptr<fe::Object> CreateBowl()
