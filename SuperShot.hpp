@@ -851,6 +851,9 @@ public:
 
 	void initUI() override {}
 
+	void ToggleDebugUI() override { showDebugUI = !showDebugUI; }
+	bool IsDebugUIVisible() const override { return showDebugUI; }
+
 	void drawUI() override
 	{
 		const bool showXR = IsInstanceValid();
