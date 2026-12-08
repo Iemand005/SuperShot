@@ -1053,7 +1053,7 @@ private:
 	std::unique_ptr<ChunkBatcher> chunkBatcher_;
 #endif
 	glm::ivec2 playerCenter_{0, 0};
-	int chunkLoadDistance = 12;
+	int chunkLoadDistance = 8;
 	int chunkOutgenDistance = 1;
 	int physicsDistance = 2;
 
