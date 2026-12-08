@@ -201,23 +201,22 @@ public:
 	{
 		// Simple golf-club-like stick: shaft + head, built as one visual object.
 		// Uses a box physics collider approximating the whole club for grabbing/interaction.
-		auto object = std::make_shared<fe::Object>();
+		auto shaft = fe::Primitives::GenerateCube(1.0f);
+		for (auto& v : shaft.vertices) { v.position.x *= 0.06f; v.position.y = v.position.y * 1.2f + 0.6f; v.position.z *= 0.06f; }
+		auto object = std::make_shared<fe::Object>(std::move(shaft));
 		object->name = "GolfClub";
-		object->color = {0.75f, 0.75f, 0.78f};
+		object->color = {0.7f, 0.7f, 0.72f};
 		object->state.position = position;
 		object->isStatic = false;
 
-		auto shaft = fe::Primitives::GenerateCube(1.0f);
-		shaft->Scale({0.06f, 1.2f, 0.06f});
-		shaft->Translate({0.0f, 0.6f, 0.0f});
-		shaft->color = {0.7f, 0.7f, 0.72f};
-		object->AddMesh(shaft);
-
 		auto head = fe::Primitives::GenerateCube(1.0f);
-		head->Scale({0.22f, 0.08f, 0.35f});
-		head->Translate({0.08f, 0.05f, 0.0f});
-		head->color = {0.2f, 0.2f, 0.22f};
-		object->AddMesh(head);
+		for (auto& v : head.vertices) { v.position.x = v.position.x * 0.22f + 0.08f; v.position.y = v.position.y * 0.08f + 0.05f; v.position.z *= 0.35f; }
+		object->meshes.push_back(std::make_unique<fe::Mesh<fe::Vertex>>(std::move(head)));
+		object->boundingRadius = 0.0f;
+		for (const auto& mesh : object->meshes)
+		{
+			if (mesh) object->boundingRadius = std::max(object->boundingRadius, mesh->GetBoundingRadius());
+		}
 
 		if (auto *physics = GetPhysicsFactory())
 		{
