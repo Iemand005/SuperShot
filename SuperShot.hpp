@@ -343,11 +343,11 @@ public:
 
 	void PlaceHandAboveTable()
 	{
-		if (!handModel_ || tableFloorY_ < 0.0f)
+		if (tableFloorY_ < 0.0f)
 			return;
 
 		handPosition_ = glm::vec3(0.0f, tableFloorY_ + tableTopSurfaceY + handHover_, 8.4f);
-		handModel_->SetPlacement(handPosition_, handScale_);
+		if (handModels_[1]) handModels_[1]->SetPlacement(handPosition_, handScale_);
 	}
 
 	void UpdateTablePlacement()
