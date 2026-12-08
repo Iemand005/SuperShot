@@ -111,7 +111,7 @@ public:
 	void LoadHandModel()
 	{
 		constexpr const char *handPath = "resources/Hand.glb";
-		handModel_ = std::make_unique<HandModel>(handPath);
+		handModels_[1] = std::make_unique<HandModel>(handPath); handModels_[0] = std::make_unique<HandModel>(handPath);
 		if (!handModel_->IsLoaded())
 		{
 			fe::LogToFile(std::string("Failed to load hand model: ") + handPath);

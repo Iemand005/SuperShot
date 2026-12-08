@@ -80,10 +80,15 @@ void HandModel::SetGrip(float value)
 
 void HandModel::SetPlacement(const glm::vec3& position, float scale)
 {
+	SetPlacement(position, glm::vec3(scale));
+}
+
+void HandModel::SetPlacement(const glm::vec3& position, const glm::vec3& scale)
+{
 	if (!root_)
 		return;
 	root_->SetPosition(position);
-	root_->SetScale(glm::vec3(scale));
+	root_->SetScale(scale);
 	root_->modelMatrixDirty = true;
 	SetGrip(grip_);
 }

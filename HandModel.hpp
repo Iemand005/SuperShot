@@ -33,6 +33,7 @@ public:
 	void SetGrip(float value);
 
 	void SetPlacement(const glm::vec3& position, float scale);
+	void SetPlacement(const glm::vec3& position, const glm::vec3& scale);
 
 private:
 	bool loaded_ = false;
