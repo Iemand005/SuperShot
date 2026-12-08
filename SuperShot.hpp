@@ -998,7 +998,7 @@ private:
 
 	bool showDebugUI = false;
 
-	std::unique_ptr<HandModel> handModel_;
+	std::unique_ptr<HandModel> handModels_[2];
 	float handGrip_ = 0.0f;
 	float handScale_ = 0.1f;
 	bool handFollowsTable_ = true;
