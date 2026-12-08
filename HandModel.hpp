@@ -15,8 +15,6 @@
 // The GLB-parsing and skinning logic is shared with ModelLoader,
 // but HandModel keeps its own skinning state to avoid include dependency issues.
 // fe::Object and fe::Mesh types are forward-declared/defined through the engine includes.
-class fe::Object;
-
 class HandModel
 {
 public:
