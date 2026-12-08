@@ -911,10 +911,10 @@ public:
 		{
 			for (auto& model : handModels_) if (model) model->SetGrip(handGrip_);
 		}
-		ImGui::Text("Animation: %s (%.4fs)", handModel_->GetAnimationName().c_str(), handModel_->GetDuration());
+		ImGui::Text("Animation: %s (%.4fs)", debugHand->GetAnimationName().c_str(), debugHand->GetDuration());
 		ImGui::Text("Armature: %s - %zu bones / %zu joints",
-			handModel_->GetArmatureName().c_str(), handModel_->GetBoneNames().size(),
-			handModel_->GetBoneNames().size());
+			debugHand->GetArmatureName().c_str(), debugHand->GetBoneNames().size(),
+			debugHand->GetBoneNames().size());
 
 		if (ImGui::DragFloat("Scale", &handScale_, 0.1f, 0.1f, 50.0f))
 		{
