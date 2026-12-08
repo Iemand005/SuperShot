@@ -903,23 +903,10 @@ public:
 
 		if (ImGui::DragFloat("Scale", &handScale_, 0.1f, 0.1f, 50.0f))
 		{
-			if (handFollowsTable_)
-				PlaceHandAboveTable();
-			else if (handModels_[1])
+			if (handModels_[1])
 				handModels_[1]->SetPlacement(handPosition_, handScale_);
 		}
 
-		if (ImGui::Checkbox("Follow table (desktop)", &handFollowsTable_))
-		{
-			if (handFollowsTable_)
-				PlaceHandAboveTable();
-		}
-		if (handFollowsTable_)
-		{
-			if (ImGui::DragFloat("Hover above table", &handHover_, 0.05f, 0.0f, 5.0f))
-				PlaceHandAboveTable();
-			ImGui::Text("Hand: %.2f, %.2f, %.2f", handPosition_.x, handPosition_.y, handPosition_.z);
-		}
 		else if (ImGui::DragFloat3("Position", glm::value_ptr(handPosition_), 0.05f))
 		{
 			if (handModels_[1]) handModels_[1]->SetPlacement(handPosition_, handScale_);
@@ -962,7 +949,6 @@ private:
 	std::unique_ptr<HandModel> handModels_[2];
 	float handGrip_ = 0.0f;
 	float handScale_ = 0.1f;
-	float handHover_ = 0.2f;
 	glm::vec3 handPosition_{0.0f, 32.0f, 8.4f};
 
 	// Pointer/laser state (right controller aim pose)
