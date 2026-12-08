@@ -481,7 +481,7 @@ public:
 
 			if (!hand.cube)
 				continue;
-			const bool followsModel = (i == 1 && handModel_ && handModel_->IsLoaded());
+			const bool followsModel = handModels_[i] && handModels_[i]->IsLoaded();
 			hand.cube->visible = poseActive[i] && !followsModel;
 			if (!poseActive[i])
 			{
