@@ -96,12 +96,6 @@ public:
 		Redraw();
 	}
 
-	void UpdateXR(float dt) override
-	{
-		HandleXRInputs();
-		UpdateControllerCubes(dt);
-	}
-
 	void SetupWorld()
 	{
 		if (auto *physics = GetPhysicsFactory())
