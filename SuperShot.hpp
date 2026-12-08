@@ -398,29 +398,6 @@ public:
 		// 	}
 	}
 
-	void UpdateHandJointCubes(const fe::OpenXR::InputState &input)
-	{
-		// if (handJointCubes_.empty() && GetOpenXR().IsHandTrackingSupported())
-		// 	CreateHandJointCubes();
-		// if (handJointCubes_.empty())
-		// 	return;
-
-		// constexpr size_t count = static_cast<size_t>(fe::OpenXR::HandJoint::Count);
-		// const fe::OpenXR::HandState *hands[2] = {&input.leftHand, &input.rightHand};
-		// for (size_t hand = 0; hand < 2; ++hand)
-		// 	for (size_t joint = 0; joint < count; ++joint)
-		// 	{
-		// 		auto &cube = handJointCubes_[hand * count + joint];
-		// 		const auto &pose = hands[hand]->joints[joint];
-		// 		cube->visible = hands[hand]->active && pose.active;
-		// 		if (cube->visible)
-		// 		{
-		// 			cube->SetPosition(pose.position);
-		// 			cube->SetOrientation(pose.orientation);
-		// 		}
-		// 	}
-	}
-
 	std::shared_ptr<fe::Object> SpawnBallInBowl(const char *name, glm::vec3 color)
 	{
 		// Spawn just above the bowl floor, with a small spiral offset so repeated
@@ -463,7 +440,6 @@ public:
 	void UpdateControllerCubes(float dt)
 	{
 		const auto input = GetWorldInputState();
-		UpdateHandJointCubes(input);
 
 		const glm::vec3 gripPos[2] = {input.leftGripPosition, input.rightGripPosition};
 		const glm::quat gripRot[2] = {input.leftGripOrientation, input.rightGripOrientation};
@@ -585,19 +561,28 @@ public:
 			laserHitPrev_ = false;
 		}
 
-		// Keep the hand at the controller grip; the separate aim pose drives the laser.
-		if (handModel_ && handModel_->IsLoaded()) {
-			auto handRoot = handModel_->GetRoot();
-			const bool active = poseActive[1];
+		// Keep the hands at controller grip poses; the right aim pose drives the laser.
+		const glm::quat handRotationOffset = glm::angleAxis(glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+		const float gripValues[2] = {input.leftGripValue, input.rightGripValue};
+		for (size_t i = 0; i < 2; ++i)
+		{
+			auto& model = handModels_[i];
+			if (!model || !model->IsLoaded()) continue;
+			auto handRoot = model->GetRoot();
+			const bool active = poseActive[i];
 			handRoot->visible = active;
-			if (active) {
-				handRoot->SetPosition(gripPos[1]);
-				const glm::quat handRotationOffset = glm::angleAxis(glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
-				handRoot->SetOrientation(gripRot[1] * handRotationOffset);
-				handRoot->SetScale(glm::vec3(handScale_));
+			if (active)
+			{
+				handRoot->SetPosition(gripPos[i]);
+				handRoot->SetOrientation(gripRot[i] * handRotationOffset);
+				// Mirror the same model on X for the left hand.
+				const glm::vec3 scale = (i == 0)
+					? glm::vec3(-handScale_, handScale_, handScale_)
+					: glm::vec3(handScale_);
+				handRoot->SetScale(scale);
 				handRoot->modelMatrixDirty = true;
 			}
-			handModel_->SetGrip(input.rightGripValue);
+			model->SetGrip(gripValues[i]);
 		}
 
 		if (grabbed_)
