@@ -111,20 +111,24 @@ public:
 	void LoadHandModel()
 	{
 		constexpr const char *handPath = "resources/Hand.glb";
-		handModels_[1] = std::make_unique<HandModel>(handPath); handModels_[0] = std::make_unique<HandModel>(handPath);
-		if (!handModel_->IsLoaded())
+		for (int i = 0; i < 2; ++i)
 		{
-			fe::LogToFile(std::string("Failed to load hand model: ") + handPath);
-			return;
+			handModels_[i] = std::make_unique<HandModel>(handPath);
+			if (!handModels_[i]->IsLoaded())
+			{
+				fe::LogToFile(std::string("Failed to load hand model: ") + handPath);
+				handModels_[i].reset();
+				continue;
+			}
+			scene->AddObject(handModels_[i]->GetRoot());
+			fe::LogToFile(std::string("Loaded ") + (i == 0 ? "left" : "right") + " hand model: " + handModels_[i]->GetAnimationName()
+				+ ", armature: " + handModels_[i]->GetArmatureName()
+				+ ", bones: " + std::to_string(handModels_[i]->GetBoneNames().size()));
 		}
 		if (tableFloorY_ >= 0.0f && handFollowsTable_)
 			PlaceHandAboveTable();
-		else
-			handModel_->SetPlacement(handPosition_, handScale_);
-		scene->AddObject(handModel_->GetRoot());
-		fe::LogToFile("Loaded hand model: " + handModel_->GetAnimationName()
-			+ ", armature: " + handModel_->GetArmatureName()
-			+ ", bones: " + std::to_string(handModel_->GetBoneNames().size()));
+		else if (handModels_[1])
+			handModels_[1]->SetPlacement(handPosition_, handScale_);
 	}
 
 	std::shared_ptr<fe::Object> AddCube(const char *name, glm::vec3 color, float size, glm::vec3 position)
