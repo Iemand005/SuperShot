@@ -17,6 +17,7 @@
 #include <Object.hpp>
 #include <Character.hpp>
 #include <Primitives.hpp>
+#include <components/TunnelGenerator.hpp>
 #include <xr/OpenXR.hpp>
 
 #include "ChunkManager.hpp"
@@ -93,6 +94,7 @@ public:
 		RespawnIfFell();
 		ApplyVREyeHeight();
 		SyncCameraToPlayer();
+		UpdateTunnel(dt);
 		Redraw();
 	}
 
@@ -108,6 +110,7 @@ public:
 
 		RespawnIfFell();
 		ApplyVREyeHeight();
+		UpdateTunnel(dt);
 	}
 
 	void SetupWorld()
@@ -118,6 +121,71 @@ public:
 		CreatePlayer();
 		CreateControllerCubes();
 		CreateThrowingLane();
+		CreateTunnel();
+	}
+
+	// The tunnel is anchored to the player and streams past them: the camera
+	// does not travel down the tube, the tube scrolls around the camera.
+	glm::vec3 TunnelCenter() const
+	{
+		if (player)
+			return player->state.position + glm::vec3(0.0f, 1.0f, 0.0f);
+		return camera->GetPos();
+	}
+
+	static glm::quat TunnelOrientation()
+	{
+		// The generator seeds its path along +Z; the player faces -Z.
+		return glm::angleAxis(glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	}
+
+	void CreateTunnel()
+	{
+		if (!scene || (tunnel_ && tunnel_->IsSpawned()))
+			return;
+
+		tunnel_ = std::make_unique<fe::TunnelGenerator>();
+		auto &settings = tunnel_->GetSettings();
+		settings.radius = tunnelRadius_;
+		settings.activeSegments = tunnelSegments_;
+		settings.maxSegments = 16;
+		settings.flowSpeed = tunnelFlowSpeed_;
+		settings.followSpeed = 0.0f; // stay wrapped around the player
+		settings.segmentLength = 18.0f;
+		settings.tunnelSegments = 48;
+		settings.subdivisionsPerSegment = 24;
+		settings.insideOut = true;
+		settings.color = glm::vec3(0.55f, 0.08f, 0.12f);
+
+		const glm::vec3 center = TunnelCenter();
+		tunnel_->Spawn(*scene, center);
+		tunnel_->Update(center, TunnelOrientation(), 0.0f);
+	}
+
+	void RebuildTunnel()
+	{
+		if (tunnel_)
+			tunnel_->Despawn();
+		tunnel_.reset();
+		if (tunnelEnabled_)
+			CreateTunnel();
+	}
+
+	void UpdateTunnel(float dt)
+	{
+		if (!tunnelEnabled_)
+		{
+			if (tunnel_ && tunnel_->IsSpawned())
+				tunnel_->Despawn();
+			return;
+		}
+		if (!tunnel_ || !tunnel_->IsSpawned())
+		{
+			CreateTunnel();
+			if (!tunnel_)
+				return;
+		}
+		tunnel_->Update(TunnelCenter(), TunnelOrientation(), dt);
 	}
 
 	void LoadHandModel()
@@ -947,6 +1015,26 @@ public:
 			ImGui::SliderFloat("VR Eye Height", &playerHeight, 1.0f, 2.2f, "%.2f m");
 			ImGui::Text("VR origin offset: %.2f m", positionOffset.y);
 		}
+		if (ImGui::CollapsingHeader("Tunnel"))
+		{
+			if (ImGui::Checkbox("Enabled", &tunnelEnabled_))
+			{
+				if (tunnelEnabled_)
+					CreateTunnel();
+				else if (tunnel_)
+					tunnel_->Despawn();
+			}
+			bool rebuild = false;
+			rebuild |= ImGui::SliderFloat("Radius", &tunnelRadius_, 2.0f, 30.0f);
+			if (ImGui::SliderInt("Chunks", &tunnelSegments_, 2, 16))
+				rebuild = true;
+			if (ImGui::SliderFloat("Flow Speed", &tunnelFlowSpeed_, 0.0f, 40.0f) && tunnel_)
+				tunnel_->GetSettings().flowSpeed = tunnelFlowSpeed_;
+			if (rebuild)
+				RebuildTunnel();
+			if (tunnel_ && tunnel_->IsSpawned())
+				ImGui::Text("Chunks live: %d  time: %.1fs", tunnel_->GetChunkCount(), tunnel_->GetElapsedTime());
+		}
 		ImGui::End();
 	}
 
@@ -1009,6 +1097,11 @@ private:
 	float sprintSpeed = 40.0f;
 
 	std::unique_ptr<ChunkManager> chunkManager = std::make_unique<ChunkManager>(4);
+	std::unique_ptr<fe::TunnelGenerator> tunnel_;
+	bool tunnelEnabled_ = true;
+	float tunnelRadius_ = 8.0f;
+	int tunnelSegments_ = 4;
+	float tunnelFlowSpeed_ = 8.0f;
 #ifdef FE_HAS_VULKAN
 	std::unique_ptr<ChunkBatcher> chunkBatcher_;
 #endif
