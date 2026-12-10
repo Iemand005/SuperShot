@@ -65,7 +65,12 @@ public:
 		camera->SetAspect(window->width, window->height);
 		SetupWorld();
 		LoadHandModel();
-		window->StartMouseCapture();
+		// Only grab the mouse for the desktop view; XR keeps its own pose.
+		if (!IsInstanceValid())
+		{
+			desktopMouseLook_ = true;
+			window->StartMouseCapture();
+		}
 	}
 
 	void Step() override
@@ -830,9 +835,11 @@ public:
 		auto *window = getWindow<fe::SDLWindow>();
 		auto look = [&](float dx, float dy) {
 			camera->yaw += dx * 0.1f;
-			camera->pitch -= dy * 0.1f;
+			// Clamp before rebuilding the direction, otherwise the front/up
+			// vectors are built from the out-of-range pitch.
+			camera->pitch = std::clamp(camera->pitch - dy * 0.1f, -89.0f, 89.0f);
+			camera->yaw = std::remainder(camera->yaw, 360.0f);
 			camera->UpdateDirection();
-			camera->pitch = std::clamp(camera->pitch, -89.0f, 89.0f);
 		};
 
 		while (window->PollSDLEvent(&event))
@@ -848,7 +855,10 @@ public:
 				if (event.button.which != SDL_TOUCH_MOUSEID && event.button.button == SDL_BUTTON_LEFT && !uiCaptures)
 				{
 					if (!window->IsCapturingMouse())
+					{
+						desktopMouseLook_ = true;
 						window->StartMouseCapture();
+					}
 				}
 				break;
 			case SDL_EVENT_WINDOW_RESIZED:
@@ -876,7 +886,16 @@ public:
 				{
 				case SDLK_F11: window->ToggleFullscreen(); break;
 				case SDLK_F3: showDebugUI = !showDebugUI; break;
-				case SDLK_F2: window->StartMouseCapture(); break;
+				case SDLK_F2:
+					desktopMouseLook_ = true;
+					window->StartMouseCapture();
+					break;
+				case SDLK_ESCAPE:
+					// Release the cursor so the debug UI can be used; click the
+					// scene or press F2 to grab it again.
+					desktopMouseLook_ = false;
+					window->StopMouseCapture();
+					break;
 				case SDLK_F4: ToggleXR(); break;
 				default: break;
 				}
@@ -884,8 +903,32 @@ public:
 			default: break;
 			}
 		}
-		if (window->IsKeyDown(SDL_SCANCODE_ESCAPE) || ImGui::GetIO().WantCaptureMouse)
+		// Desktop mouselook is intentionally kept captured. ImGui derives
+		// WantCaptureMouse from the frozen relative-mode cursor position, so
+		// honouring it here would drop capture (and silently kill mouselook)
+		// whenever that stale position happened to sit over a panel such as
+		// the always-open "Hand Grip" window. ESC frees the cursor instead.
+		if (IsInstanceValid())
+			return;
+
+		if (window->IsKeyDown(SDL_SCANCODE_ESCAPE))
+		{
+			desktopMouseLook_ = false;
 			window->StopMouseCapture();
+		}
+		else if (desktopMouseLook_)
+		{
+			// Re-assert on demand: SDL drops relative mode when the window
+			// loses focus, and the initial grab can fail when the window is
+			// not focused yet at startup. Only grab while focused so the
+			// hidden cursor does not leak over other applications.
+			SDL_Window *sdlWindow = window->GetWindow();
+			const bool focused = sdlWindow && (SDL_GetWindowFlags(sdlWindow) & SDL_WINDOW_INPUT_FOCUS);
+			if (focused && !SDL_GetWindowRelativeMouseMode(sdlWindow))
+				window->StartMouseCapture();
+			else if (!focused && window->IsCapturingMouse())
+				window->StopMouseCapture();
+		}
 	}
 
 	void initUI() override {}
@@ -1047,6 +1090,9 @@ private:
 	}
 
 	bool showDebugUI = false;
+	// Desktop mouse look: while true the cursor is grabbed and mouse motion
+	// rotates the camera. ESC releases it, clicking the scene/F2 grabs it again.
+	bool desktopMouseLook_ = false;
 
 	std::unique_ptr<HandModel> handModels_[2];
 	float handGrip_ = 0.0f;
