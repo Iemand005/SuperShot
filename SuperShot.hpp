@@ -66,11 +66,16 @@ public:
 		SetupWorld();
 		LoadHandModel();
 		// Only grab the mouse for the desktop view; XR keeps its own pose.
+		// On the web, relative mouse mode requires pointer lock, which cannot
+		// be granted without a user gesture and re-enters SDL's pointer event
+		// handlers from the browser event loop. Skip capture there.
+#ifndef __EMSCRIPTEN__
 		if (!IsInstanceValid())
 		{
 			desktopMouseLook_ = true;
 			window->StartMouseCapture();
 		}
+#endif
 	}
 
 	void Step() override
@@ -854,11 +859,13 @@ public:
 			case SDL_EVENT_MOUSE_BUTTON_DOWN:
 				if (event.button.which != SDL_TOUCH_MOUSEID && event.button.button == SDL_BUTTON_LEFT && !uiCaptures)
 				{
+#ifndef __EMSCRIPTEN__
 					if (!window->IsCapturingMouse())
 					{
 						desktopMouseLook_ = true;
 						window->StartMouseCapture();
 					}
+#endif
 				}
 				break;
 			case SDL_EVENT_WINDOW_RESIZED:
@@ -870,22 +877,27 @@ public:
 					look(static_cast<float>(event.motion.xrel), static_cast<float>(event.motion.yrel));
 				break;
 			case SDL_EVENT_FINGER_DOWN:
+#ifndef __EMSCRIPTEN__
 				if (event.tfinger.fingerID == 0 && !uiCaptures && !window->IsCapturingMouse())
 					window->StartMouseCapture();
+#endif
 				break;
 			case SDL_EVENT_FINGER_MOTION:
 				if (event.tfinger.fingerID == 0 && window->IsCapturingMouse())
 					look(event.tfinger.dx * window->width, event.tfinger.dy * window->height);
 				break;
 			case SDL_EVENT_FINGER_UP:
+#ifndef __EMSCRIPTEN__
 				if (event.tfinger.fingerID == 0 && !uiCaptures)
 					window->StopMouseCapture();
+#endif
 				break;
 			case SDL_EVENT_KEY_DOWN:
 				switch (event.key.key)
 				{
 				case SDLK_F11: window->ToggleFullscreen(); break;
 				case SDLK_F3: showDebugUI = !showDebugUI; break;
+#ifndef __EMSCRIPTEN__
 				case SDLK_F2:
 					desktopMouseLook_ = true;
 					window->StartMouseCapture();
@@ -896,6 +908,7 @@ public:
 					desktopMouseLook_ = false;
 					window->StopMouseCapture();
 					break;
+#endif
 				case SDLK_F4: ToggleXR(); break;
 				default: break;
 				}
@@ -908,6 +921,7 @@ public:
 		// honouring it here would drop capture (and silently kill mouselook)
 		// whenever that stale position happened to sit over a panel such as
 		// the always-open "Hand Grip" window. ESC frees the cursor instead.
+#ifndef __EMSCRIPTEN__
 		if (IsInstanceValid())
 			return;
 
@@ -929,6 +943,7 @@ public:
 			else if (!focused && window->IsCapturingMouse())
 				window->StopMouseCapture();
 		}
+#endif
 	}
 
 	void initUI() override {}
