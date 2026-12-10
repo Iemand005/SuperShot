@@ -86,10 +86,8 @@ public:
 			CreateBall();
 		ballKeyWasDown_ = spawnBallDown;
 
-		UpdateLoadedChunks();
-		chunkManager->UpdatePausedState(playerCenter_, glm::normalize(glm::vec2(camera->front.x, camera->front.z)));
-		chunkManager->Update(1, GetPhysicsFactory(), scene.get(), playerCenter_, chunkLoadDistance, physicsDistance);
-		UpdateTablePlacement();
+		// Terrain is disabled: no chunks are streamed, so there is nothing
+		// under the player and they float in the tunnel.
 		Update();
 
 
@@ -105,11 +103,7 @@ public:
 
 	void UpdateXR(float dt) override
 	{
-		UpdateLoadedChunks();
-		chunkManager->UpdatePausedState(playerCenter_, glm::normalize(glm::vec2(camera->front.x, camera->front.z)));
-		chunkManager->Update(1, GetPhysicsFactory(), scene.get(), playerCenter_, chunkLoadDistance, physicsDistance);
-		UpdateTablePlacement();
-
+		// Terrain is disabled; keep the player floating in the tunnel.
 		HandleXRInputs();
 		UpdateControllerCubes(dt);
 
@@ -125,7 +119,8 @@ public:
 
 		CreatePlayer();
 		CreateControllerCubes();
-		CreateThrowingLane();
+		// Landing strip / throwing lane removed: the player floats in the
+		// open tunnel instead of standing on a floor.
 		CreateTunnel();
 	}
 
@@ -732,19 +727,14 @@ public:
 		player = std::make_shared<fe::Character>();
 		scene->AddObject(player);
 		player->state.position = playerSpawn;
-		player->gravityEnabled = true;
+		// Floating: no terrain and no physics character, so gravity never
+		// pulls the player down and the camera stays put inside the tunnel.
+		player->gravityEnabled = false;
 		player->jumpSpeed = 7.07f;
 		player->moveSpeed = walkSpeed;
-		if (auto *physics = GetPhysicsFactory())
-		{
-			if (auto body = physics->CreateCharacter(1.875f, 0.3f, player->state.position, false))
-			{
-				player->SetPhysicsCharacter(std::move(body));
-				player->physicsCharacter->SetPosition(player->state.position);
-				player->physicsCharacter->SetJumpSpeed(player->jumpSpeed);
-			}
-		}
-		UpdateLoadedChunks();
+		// The table that used to define the bowl position is gone with the
+		// terrain, so spawn balls just in front of the player instead.
+		bowlCenter_ = playerSpawn + glm::vec3(0.0f, 1.2f, -2.0f);
 		ApplyVREyeHeight();
 		SyncCameraToPlayer();
 	}
