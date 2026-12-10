@@ -878,18 +878,7 @@ public:
 				{
 				case SDLK_F11: window->ToggleFullscreen(); break;
 				case SDLK_F3: showDebugUI = !showDebugUI; break;
-#ifndef __EMSCRIPTEN__
-				case SDLK_F2:
-					desktopMouseLook_ = true;
-					window->StartMouseCapture();
-					break;
-				case SDLK_ESCAPE:
-					// Release the cursor so the debug UI can be used; click the
-					// scene or press F2 to grab it again.
-					desktopMouseLook_ = false;
-					window->StopMouseCapture();
-					break;
-#endif
+				case SDLK_F2: window->StartMouseCapture(); break;
 				case SDLK_F4: ToggleXR(); break;
 				default: break;
 				}
