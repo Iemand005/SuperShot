@@ -65,17 +65,9 @@ public:
 		camera->SetAspect(window->width, window->height);
 		SetupWorld();
 		LoadHandModel();
-		// Only grab the mouse for the desktop view; XR keeps its own pose.
-		// On the web, relative mouse mode (pointer lock) is unavailable and
-		// re-enters SDL's pointer handlers, so the cursor stays visible and
-		// drives look through motion deltas instead.
-		if (!IsInstanceValid())
-		{
-			desktopMouseLook_ = true;
-#ifndef __EMSCRIPTEN__
-			window->StartMouseCapture();
-#endif
-		}
+		// Grab the mouse for mouselook. Without this relative mouse mode never
+		// engages on the web (pointer lock needs the grab), so mouselook dies.
+		window->StartMouseCapture();
 	}
 
 	void Step() override
@@ -840,11 +832,9 @@ public:
 		auto *window = getWindow<fe::SDLWindow>();
 		auto look = [&](float dx, float dy) {
 			camera->yaw += dx * 0.1f;
-			// Clamp before rebuilding the direction, otherwise the front/up
-			// vectors are built from the out-of-range pitch.
-			camera->pitch = std::clamp(camera->pitch - dy * 0.1f, -89.0f, 89.0f);
-			camera->yaw = std::remainder(camera->yaw, 360.0f);
+			camera->pitch -= dy * 0.1f;
 			camera->UpdateDirection();
+			camera->pitch = std::clamp(camera->pitch, -89.0f, 89.0f);
 		};
 
 		while (window->PollSDLEvent(&event))
@@ -859,11 +849,8 @@ public:
 			case SDL_EVENT_MOUSE_BUTTON_DOWN:
 				if (event.button.which != SDL_TOUCH_MOUSEID && event.button.button == SDL_BUTTON_LEFT && !uiCaptures)
 				{
-					desktopMouseLook_ = true;
-#ifndef __EMSCRIPTEN__
 					if (!window->IsCapturingMouse())
 						window->StartMouseCapture();
-#endif
 				}
 				break;
 			case SDL_EVENT_WINDOW_RESIZED:
@@ -871,33 +858,20 @@ public:
 				Redraw();
 				break;
 			case SDL_EVENT_MOUSE_MOTION:
-			{
-#ifdef __EMSCRIPTEN__
-				// Web has no relative mouse mode, so the visible cursor drives
-				// look. ImGui still captures it over panels so the UI works.
-				const bool shouldLook = desktopMouseLook_ && !uiCaptures && !IsInstanceValid();
-#else
-				const bool shouldLook = window->IsCapturingMouse();
-#endif
-				if (event.motion.which != SDL_TOUCH_MOUSEID && shouldLook)
+				if (event.motion.which != SDL_TOUCH_MOUSEID && window->IsCapturingMouse())
 					look(static_cast<float>(event.motion.xrel), static_cast<float>(event.motion.yrel));
 				break;
-			}
 			case SDL_EVENT_FINGER_DOWN:
-#ifndef __EMSCRIPTEN__
 				if (event.tfinger.fingerID == 0 && !uiCaptures && !window->IsCapturingMouse())
 					window->StartMouseCapture();
-#endif
 				break;
 			case SDL_EVENT_FINGER_MOTION:
 				if (event.tfinger.fingerID == 0 && window->IsCapturingMouse())
 					look(event.tfinger.dx * window->width, event.tfinger.dy * window->height);
 				break;
 			case SDL_EVENT_FINGER_UP:
-#ifndef __EMSCRIPTEN__
 				if (event.tfinger.fingerID == 0 && !uiCaptures)
 					window->StopMouseCapture();
-#endif
 				break;
 			case SDL_EVENT_KEY_DOWN:
 				switch (event.key.key)
