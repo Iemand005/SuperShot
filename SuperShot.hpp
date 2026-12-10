@@ -886,34 +886,10 @@ public:
 			default: break;
 			}
 		}
-		// Desktop mouselook is intentionally kept captured. ImGui derives
-		// WantCaptureMouse from the frozen relative-mode cursor position, so
-		// honouring it here would drop capture (and silently kill mouselook)
-		// whenever that stale position happened to sit over a panel such as
-		// the always-open "Hand Grip" window. ESC frees the cursor instead.
-#ifndef __EMSCRIPTEN__
-		if (IsInstanceValid())
-			return;
-
-		if (window->IsKeyDown(SDL_SCANCODE_ESCAPE))
-		{
-			desktopMouseLook_ = false;
+		// Original behaviour: release capture on ESC or when ImGui wants the
+		// mouse, so panels stay usable.
+		if (window->IsKeyDown(SDL_SCANCODE_ESCAPE) || ImGui::GetIO().WantCaptureMouse)
 			window->StopMouseCapture();
-		}
-		else if (desktopMouseLook_)
-		{
-			// Re-assert on demand: SDL drops relative mode when the window
-			// loses focus, and the initial grab can fail when the window is
-			// not focused yet at startup. Only grab while focused so the
-			// hidden cursor does not leak over other applications.
-			SDL_Window *sdlWindow = window->GetWindow();
-			const bool focused = sdlWindow && (SDL_GetWindowFlags(sdlWindow) & SDL_WINDOW_INPUT_FOCUS);
-			if (focused && !SDL_GetWindowRelativeMouseMode(sdlWindow))
-				window->StartMouseCapture();
-			else if (!focused && window->IsCapturingMouse())
-				window->StopMouseCapture();
-		}
-#endif
 	}
 
 	void initUI() override {}
