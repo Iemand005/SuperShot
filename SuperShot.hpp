@@ -1045,6 +1045,7 @@ private:
 
 		// The debug UI visibility is now managed by the engine (XRGame::showDebugUI).
 		// No per-game copy is maintained; ToggleDebugUI/IsDebugUIVisible delegate
+	std::unique_ptr<HandModel> handModels_[2];
 		// to the engine, and drawUI checks the engine's state.
 	float handGrip_ = 0.0f;
 	float handScale_ = 0.1f;
