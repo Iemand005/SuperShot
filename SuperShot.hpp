@@ -870,7 +870,7 @@ public:
 				switch (event.key.key)
 				{
 				case SDLK_F11: window->ToggleFullscreen(); break;
-				case SDLK_F3: showDebugUI = !showDebugUI; break;
+				case SDLK_F3: game->ToggleDebugUI(); break;
 				case SDLK_F2: window->StartMouseCapture(); break;
 				case SDLK_F4: ToggleXR(); break;
 				default: break;
@@ -887,8 +887,8 @@ public:
 
 	void initUI() override {}
 
-	void ToggleDebugUI() override { showDebugUI = !showDebugUI; }
-	bool IsDebugUIVisible() const override { return showDebugUI; }
+	void ToggleDebugUI() override { fe::XRGame::ToggleDebugUI(); }
+	bool IsDebugUIVisible() const override { return fe::XRGame::IsDebugUIVisible(); }
 
 	void drawUI() override
 	{
@@ -1043,9 +1043,9 @@ private:
 		return GetOpenXR().GetWorldInputState(origin + positionOffset, rotation);
 	}
 
-	bool showDebugUI = false;
-
-	std::unique_ptr<HandModel> handModels_[2];
+		// The debug UI visibility is now managed by the engine (XRGame::showDebugUI).
+		// No per-game copy is maintained; ToggleDebugUI/IsDebugUIVisible delegate
+		// to the engine, and drawUI checks the engine's state.
 	float handGrip_ = 0.0f;
 	float handScale_ = 0.1f;
 	glm::vec3 handPosition_{0.0f, 32.0f, 8.4f};
