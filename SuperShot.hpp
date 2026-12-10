@@ -76,7 +76,10 @@ public:
 		const float dt = static_cast<float>(fpsCounter.deltaTime);
 		auto *window = getWindow<fe::SDLWindow>();
 
-		WalkingUpdate(window, dt);
+		// Walking is disabled in SuperShot: the player stays in place and the
+		// tunnel streams around the camera rather than the camera travelling
+		// through it. Mouse look is unaffected.
+		// WalkingUpdate(window, dt);
 
 		const bool spawnBallDown = window->IsKeyDown(SDL_SCANCODE_B);
 		if (spawnBallDown && !ballKeyWasDown_)
@@ -1051,9 +1054,6 @@ private:
 	}
 
 	bool showDebugUI = false;
-	// Desktop mouse look: while true the cursor is grabbed and mouse motion
-	// rotates the camera. ESC releases it, clicking the scene/F2 grabs it again.
-	bool desktopMouseLook_ = false;
 
 	std::unique_ptr<HandModel> handModels_[2];
 	float handGrip_ = 0.0f;
