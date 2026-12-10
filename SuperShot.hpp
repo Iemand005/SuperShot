@@ -66,16 +66,16 @@ public:
 		SetupWorld();
 		LoadHandModel();
 		// Only grab the mouse for the desktop view; XR keeps its own pose.
-		// On the web, relative mouse mode requires pointer lock, which cannot
-		// be granted without a user gesture and re-enters SDL's pointer event
-		// handlers from the browser event loop. Skip capture there.
-#ifndef __EMSCRIPTEN__
+		// On the web, relative mouse mode (pointer lock) is unavailable and
+		// re-enters SDL's pointer handlers, so the cursor stays visible and
+		// drives look through motion deltas instead.
 		if (!IsInstanceValid())
 		{
 			desktopMouseLook_ = true;
+#ifndef __EMSCRIPTEN__
 			window->StartMouseCapture();
-		}
 #endif
+		}
 	}
 
 	void Step() override
@@ -859,12 +859,10 @@ public:
 			case SDL_EVENT_MOUSE_BUTTON_DOWN:
 				if (event.button.which != SDL_TOUCH_MOUSEID && event.button.button == SDL_BUTTON_LEFT && !uiCaptures)
 				{
+					desktopMouseLook_ = true;
 #ifndef __EMSCRIPTEN__
 					if (!window->IsCapturingMouse())
-					{
-						desktopMouseLook_ = true;
 						window->StartMouseCapture();
-					}
 #endif
 				}
 				break;
@@ -873,9 +871,18 @@ public:
 				Redraw();
 				break;
 			case SDL_EVENT_MOUSE_MOTION:
-				if (event.motion.which != SDL_TOUCH_MOUSEID && window->IsCapturingMouse())
+			{
+#ifdef __EMSCRIPTEN__
+				// Web has no relative mouse mode, so the visible cursor drives
+				// look. ImGui still captures it over panels so the UI works.
+				const bool shouldLook = desktopMouseLook_ && !uiCaptures && !IsInstanceValid();
+#else
+				const bool shouldLook = window->IsCapturingMouse();
+#endif
+				if (event.motion.which != SDL_TOUCH_MOUSEID && shouldLook)
 					look(static_cast<float>(event.motion.xrel), static_cast<float>(event.motion.yrel));
 				break;
+			}
 			case SDL_EVENT_FINGER_DOWN:
 #ifndef __EMSCRIPTEN__
 				if (event.tfinger.fingerID == 0 && !uiCaptures && !window->IsCapturingMouse())
