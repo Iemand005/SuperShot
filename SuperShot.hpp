@@ -870,7 +870,7 @@ public:
 				switch (event.key.key)
 				{
 				case SDLK_F11: window->ToggleFullscreen(); break;
-				case SDLK_F3: game->ToggleDebugUI(); break;
+				case SDLK_F3: this->ToggleDebugUI(); break;
 				case SDLK_F2: window->StartMouseCapture(); break;
 				case SDLK_F4: ToggleXR(); break;
 				default: break;
