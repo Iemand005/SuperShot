@@ -1431,7 +1431,7 @@ private:
 	float bowGrabRadius_ = 0.30f;
 	float bowRodLength_ = 0.55f;
 	float bowHapticTimer_ = 0.0f;
-	float arrowRadius_ = 0.025f;
+	float arrowRadius_ = 0.005f;
 	float arrowLength_ = 0.35f;
 	float arrowMaxSpeed_ = 40.0f;
 	float arrowLifeSeconds_ = 8.0f;
