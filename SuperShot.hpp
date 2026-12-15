@@ -455,9 +455,15 @@ public:
 
 	void CreateBow()
 	{
-		bowRod_ = AddCube("BowRod", {0.55f, 0.35f, 0.18f}, 1.0f, playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
-		bowRod_->state.scale = glm::vec3(0.03f, 0.03f, bowRodLength_);
+		// Simple bow body attached to the left hand (vertical rectangle).
+		bowRod_ = AddCube("BowBody", {0.45f, 0.28f, 0.14f}, 1.0f, playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
+		bowRod_->state.scale = glm::vec3(0.025f, 0.32f, 0.06f);
 		bowRod_->visible = false;
+
+		// A ready arrow that sits in the left hand and slides back when pulled.
+		bowArrow_ = AddCube("BowArrow", {0.90f, 0.88f, 0.72f}, 1.0f, playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
+		bowArrow_->state.scale = glm::vec3(arrowRadius_ * 1.6f, arrowRadius_ * 1.6f, arrowLength_);
+		bowArrow_->visible = false;
 	}
 	
 	std::shared_ptr<fe::Object> SpawnBallInBowl(const char *name, glm::vec3 color)
@@ -754,17 +760,21 @@ public:
 
 		const glm::quat leftRot = gripRot[0];
 		const glm::vec3 leftPos = gripPos[0];
-		// Tip sits at the left hand; rod extends back toward the player (+local Z in grip space).
-		const glm::vec3 backDir = glm::normalize(leftRot * glm::vec3(0.0f, 0.0f, 1.0f));
-		const glm::vec3 tip = leftPos;
-		const glm::vec3 nockRest = tip + backDir * bowRodLength_;
+		// Arrow points forward from the left hand; pulling moves it backward.
+		const glm::vec3 backDir = glm::normalize(leftRot * glm::vec3(0.0f, 0.0f, 1.0f));   // toward player
+		const glm::vec3 forwardDir = -backDir;                                              // shot direction
+		const glm::vec3 tip = leftPos + leftRot * glm::vec3(0.0f, -0.02f, 0.0f);
+		const glm::vec3 arrowRestPos = tip + forwardDir * (arrowLength_ * 0.5f);
+		const glm::vec3 nockRest = arrowRestPos; // grab/pull reference (arrow rest)
 
-		// Distance from right hand to the rod segment (makes grabbing forgiving).
+		// Distance from right hand to the arrow segment (makes grabbing forgiving).
 		const auto distToSegment = [&](const glm::vec3 &p) {
-			const glm::vec3 ab = nockRest - tip;
+			const glm::vec3 a = arrowRestPos - forwardDir * (arrowLength_ * 0.5f);
+			const glm::vec3 b = arrowRestPos + forwardDir * (arrowLength_ * 0.5f);
+			const glm::vec3 ab = b - a;
 			const float ab2 = glm::dot(ab, ab);
-			const float t = ab2 > 1e-6f ? std::clamp(glm::dot(p - tip, ab) / ab2, 0.0f, 1.0f) : 0.0f;
-			const glm::vec3 closest = tip + ab * t;
+			const float t = ab2 > 1e-6f ? std::clamp(glm::dot(p - a, ab) / ab2, 0.0f, 1.0f) : 0.0f;
+			const glm::vec3 closest = a + ab * t;
 			return glm::length(p - closest);
 		};
 
@@ -793,7 +803,7 @@ public:
 			{
 				fe::Log("[SuperShot] Bow shoot release (pull=" + std::to_string(bowPull_) + ")");
 				std::cout << "[SuperShot] Bow shoot release pull=" << bowPull_ << std::endl;
-				FireArrow(tip, -backDir, bowPull_ / bowMaxPull_);
+				FireArrow(arrowRestPos + backDir * bowPull_, forwardDir, bowPull_ / bowMaxPull_);
 			}
 			else
 			{
@@ -871,22 +881,24 @@ public:
 
 		bowRightGripWasDown_ = rightGripNow;
 
-		const glm::vec3 nock = nockRest + backDir * bowPull_;
-		const glm::vec3 center = (tip + nock) * 0.5f;
-		const glm::vec3 rodVec = nock - tip;
-		const float rodLen = std::max(0.05f, glm::length(rodVec));
-		glm::quat rodRot = leftRot;
-		if (rodLen > 1e-4f)
+		// Bow body: simple vertical rectangle attached to left hand.
+		bowRod_->SetPosition(tip);
+		bowRod_->SetOrientation(leftRot);
+		bowRod_->SetScale(glm::vec3(0.025f, 0.32f, 0.06f));
+		bowRod_->visible = leftActive;
+
+		// Always-ready arrow: sits in the hand and slides back with pull.
+		const glm::vec3 arrowPos = arrowRestPos + backDir * bowPull_;
+		if (bowArrow_)
 		{
-			const glm::vec3 dir = rodVec / rodLen;
-			rodRot = RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), dir);
+			bowArrow_->SetPosition(arrowPos);
+			bowArrow_->SetOrientation(RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), forwardDir));
+			bowArrow_->SetScale(glm::vec3(arrowRadius_ * 1.6f, arrowRadius_ * 1.6f, arrowLength_));
+			bowArrow_->visible = leftActive;
 		}
-		bowRod_->SetPosition(center);
-		bowRod_->SetOrientation(rodRot);
-		bowRod_->SetScale(glm::vec3(0.03f, 0.03f, rodLen));
 	}
 
-	void FireArrow(const glm::vec3 &tip, const glm::vec3 &dir, float pullRatio)
+	void FireArrow(const glm::vec3 &spawnPos, const glm::vec3 &dir, float pullRatio)
 	{
 		pullRatio = std::clamp(pullRatio, 0.0f, 1.0f);
 		if (pullRatio <= 0.01f)
@@ -896,8 +908,7 @@ public:
 		arrow->name = "Arrow";
 		arrow->color = glm::vec3(0.95f, 0.92f, 0.75f);
 		arrow->isStatic = false;
-		arrow->SetScale(glm::vec3(arrowRadius_ * 2.0f, arrowRadius_ * 2.0f, arrowLength_));
-		const glm::vec3 spawnPos = tip + dir * (arrowLength_ * 0.5f + 0.03f);
+		arrow->SetScale(glm::vec3(arrowRadius_ * 1.6f, arrowRadius_ * 1.6f, arrowLength_));
 		arrow->SetPosition(spawnPos);
 		arrow->SetOrientation(RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), glm::normalize(dir)));
 
@@ -908,7 +919,9 @@ public:
 			{
 				body->SetPosition(spawnPos);
 				body->SetRotation(arrow->state.orientation);
-				body->SetLinearVelocity(glm::normalize(dir) * (pullRatio * arrowMaxSpeed_));
+				// Stronger shot, especially at full pull.
+				const float speed = (6.0f + 34.0f * pullRatio * pullRatio);
+				body->SetLinearVelocity(glm::normalize(dir) * speed);
 				body->SetAngularVelocity(glm::vec3(0.0f));
 				arrow->SetPhysicsObject(std::move(body));
 			}
@@ -1433,6 +1446,7 @@ private:
 
 	// Simple bow/arrow prototype
 	std::shared_ptr<fe::Object> bowRod_;
+	std::shared_ptr<fe::Object> bowArrow_;
 	bool bowGrabbed_ = false;
 	bool bowRightGripWasDown_ = false;
 	float bowPull_ = 0.0f;
@@ -1444,7 +1458,7 @@ private:
 	float bowHapticTimer_ = 0.0f;
 	float arrowRadius_ = 0.025f;
 	float arrowLength_ = 0.35f;
-	float arrowMaxSpeed_ = 28.0f;
+	float arrowMaxSpeed_ = 40.0f;
 	float arrowLifeSeconds_ = 8.0f;
 
 	struct ArrowShot {
