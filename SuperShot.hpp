@@ -869,7 +869,7 @@ public:
 		arrow->name = "Arrow";
 		arrow->color = glm::vec3(0.90f, 0.88f, 0.72f); // match ready-arrow color
 		arrow->isStatic = false;
-		arrow->SetScale(ArrowVisualScale());           // exact same visual size as bow arrow
+		arrow->SetScale(ArrowVisualScale());
 		arrow->SetPosition(spawnPos);
 		arrow->SetOrientation(RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), aimDir));
 
@@ -889,7 +889,6 @@ public:
 		}
 
 		scene->AddObject(arrow);
-		// Ensure visual scale sticks (same rod shape as the ready arrow in-hand).
 		arrow->SetScale(ArrowVisualScale());
 		arrows_.push_back({arrow, spawnPos, arrowLifeSeconds_});
 		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.15f + 0.75f * pullRatio, 0.06f);
