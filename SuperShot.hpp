@@ -855,7 +855,7 @@ public:
 
 	glm::vec3 ArrowVisualScale() const
 	{
-		return glm::vec3(arrowRadius_ * 1.6f, arrowRadius_ * 1.6f, arrowLength_);
+		return glm::vec3(arrowRadius_, arrowRadius_, arrowLength_);
 	}
 
 	void FireArrow(const glm::vec3 &spawnPos, const glm::vec3 &dir, float pullRatio)
