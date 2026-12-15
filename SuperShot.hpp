@@ -722,13 +722,25 @@ public:
 		if (!bowRod_)
 			return;
 
+		auto &xr = GetOpenXR();
+		// Fallback for platforms where squeeze/grip isn't exposed the same way:
+		// allow right trigger to grab/pull too.
+		const bool rightGripNow = gripDown[1] || xr.IsButtonHeld(fe::xr::OpenXR::Button::RightTrigger);
+		const bool rightGripPressed = rightGripNow && !bowRightGripWasDown_;
+		const bool rightGripReleased = !rightGripNow && bowRightGripWasDown_;
+
 		const bool leftActive = poseActive[0];
 		bowRod_->visible = leftActive;
 		if (!leftActive)
 		{
+			if (rightGripPressed)
+				fe::Log("[SuperShot] Right grip/trigger pressed but left hand/bow not active");
+			if (rightGripReleased)
+				fe::Log("[SuperShot] Right grip/trigger released (left hand/bow not active)");
 			bowGrabbed_ = false;
 			bowPull_ = 0.0f;
 			bowHapticTimer_ = 0.0f;
+			bowRightGripWasDown_ = rightGripNow;
 			return;
 		}
 
@@ -748,10 +760,22 @@ public:
 			return glm::length(p - closest);
 		};
 
-		if (bowGrabbed_ && (!poseActive[1] || !gripDown[1]))
+		if (rightGripPressed)
+			fe::Log("[SuperShot] Right grip/trigger pressed (bow hand active=" + std::string(poseActive[1] ? "1" : "0") + ", leftActive=1)");
+		if (rightGripReleased)
+			fe::Log("[SuperShot] Right grip/trigger released (bowGrabbed=" + std::string(bowGrabbed_ ? "1" : "0") + ", pull=" + std::to_string(bowPull_) + ")");
+
+		if (bowGrabbed_ && (!poseActive[1] || !rightGripNow))
 		{
 			if (bowPull_ >= bowMinPullToFire_)
+			{
+				fe::Log("[SuperShot] Bow shoot release (pull=" + std::to_string(bowPull_) + ")");
 				FireArrow(tip, -backDir, bowPull_ / bowMaxPull_);
+			}
+			else
+			{
+				fe::Log("[SuperShot] Bow released without firing (pull too small)");
+			}
 			bowGrabbed_ = false;
 			bowPull_ = 0.0f;
 			bowHapticTimer_ = 0.0f;
@@ -759,26 +783,43 @@ public:
 
 		if (!bowGrabbed_)
 		{
-			const bool rightCanGrab = poseActive[1] && gripDown[1] && !grabbed_;
+			const bool rightCanGrab = poseActive[1] && rightGripNow && !grabbed_;
+			if (rightGripPressed && poseActive[1] && !rightCanGrab && grabbed_)
+				fe::Log("[SuperShot] Bow grab blocked: other object already grabbed");
+
 			if (rightCanGrab)
 			{
 				const float grabDist = distToSegment(gripPos[1]);
-				// Also allow grabbing near the left-hand/tip area for a more natural "grab arrow" feel.
 				const float tipDist = glm::length(gripPos[1] - tip);
-				if (grabDist < bowGrabRadius_ || tipDist < bowGrabRadius_)
+				const float nockDist = glm::length(gripPos[1] - nockRest);
+				if (rightGripPressed)
+				{
+					fe::Log("[SuperShot] Bow grab attempt: segDist=" + std::to_string(grabDist)
+						+ " tipDist=" + std::to_string(tipDist)
+						+ " nockDist=" + std::to_string(nockDist)
+						+ " radius=" + std::to_string(bowGrabRadius_));
+				}
+
+				// Easier to grab on press; also allow hold-in-range as fallback.
+				const bool inRange = (grabDist < bowGrabRadius_ || tipDist < bowGrabRadius_ || nockDist < (bowGrabRadius_ * 0.75f));
+				if (inRange && (rightGripPressed || rightGripNow))
 				{
 					bowGrabbed_ = true;
 					bowPull_ = 0.0f;
 					bowHapticTimer_ = 0.0f;
-					GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.35f, 0.04f);
-					GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.2f, 0.03f);
+					fe::Log("[SuperShot] Bow GRABBED");
+					xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.35f, 0.04f);
+					xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.2f, 0.03f);
+				}
+				else if (rightGripPressed)
+				{
+					fe::Log("[SuperShot] Bow grab missed (out of range)");
 				}
 			}
 		}
 		else
 		{
 			// Pull by moving the right hand toward the player along the rod axis.
-			// Allow a small pre-load when grabbing near the middle/tip.
 			const float rawPull = glm::dot(gripPos[1] - nockRest, backDir);
 			bowPull_ = std::clamp(rawPull, 0.0f, bowMaxPull_);
 			bowHapticTimer_ -= dt;
@@ -786,12 +827,14 @@ public:
 			{
 				const float pullRatio = bowMaxPull_ > 0.0f ? (bowPull_ / bowMaxPull_) : 0.0f;
 				const float amp = 0.05f + 0.65f * pullRatio;
-				GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, amp, 0.03f);
-				GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.03f + 0.20f * pullRatio, 0.03f);
+				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, amp, 0.03f);
+				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.03f + 0.20f * pullRatio, 0.03f);
 				// Faster pulses as pull increases.
 				bowHapticTimer_ = 0.09f - 0.05f * pullRatio;
 			}
 		}
+
+		bowRightGripWasDown_ = rightGripNow;
 
 		const glm::vec3 nock = nockRest + backDir * bowPull_;
 		const glm::vec3 center = (tip + nock) * 0.5f;
@@ -1351,6 +1394,7 @@ private:
 	// Simple bow/arrow prototype
 	std::shared_ptr<fe::Object> bowRod_;
 	bool bowGrabbed_ = false;
+	bool bowRightGripWasDown_ = false;
 	float bowPull_ = 0.0f;
 	float bowMaxPull_ = 0.35f;
 	float bowMinPullToFire_ = 0.06f;
