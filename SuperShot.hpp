@@ -880,7 +880,7 @@ public:
 			{
 				body->SetPosition(spawnPos);
 				body->SetRotation(arrow->state.orientation);
-				// Stronger shot, especially at full pull.
+				// Shot strength
 				const float speed = (10.0f + 55.0f * pullRatio * pullRatio);
 				body->SetLinearVelocity(aimDir * speed);
 				body->SetAngularVelocity(glm::vec3(0.0f));
