@@ -1150,8 +1150,6 @@ public:
 			return;
 		BeginFrame();
 
-		if (hasHandModel)
-			DrawHandUI();
 		if (showXR)
 			DrawXRUI();
 		if (showDebugUI)
@@ -1209,43 +1207,6 @@ public:
 			grabbedHand_ < 0 ? "-" : (grabbedHand_ == 0 ? "left" : "right"));
 		ImGui::Text("Bow pull: %.2f / %.2f %s", bowPull_, bowMaxPull_, bowGrabbed_ ? "(grabbed)" : "");
 		ImGui::Text("Targets: %zu  Arrows: %zu", targets_.size(), arrows_.size());
-		ImGui::End();
-	}
-
-	void DrawHandUI()
-	{
-		ImGui::Begin("Hand Grip");
-		HandModel* debugHand = handModels_[1] ? handModels_[1].get() : handModels_[0].get();
-		if (!debugHand || !debugHand->IsLoaded())
-		{
-			ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Hand.glb failed to load");
-			ImGui::End();
-			return;
-		}
-
-		if (ImGui::SliderFloat("Grip (0 open - 1 closed)", &handGrip_, 0.0f, 1.0f, "%.3f"))
-		{
-			for (auto& model : handModels_) if (model) model->SetGrip(handGrip_);
-		}
-		ImGui::Text("Animation: %s (%.4fs)", debugHand->GetAnimationName().c_str(), debugHand->GetDuration());
-		ImGui::Text("Armature: %s - %zu bones / %zu joints",
-			debugHand->GetArmatureName().c_str(), debugHand->GetBoneNames().size(),
-			debugHand->GetBoneNames().size());
-
-		if (ImGui::DragFloat("Scale", &handScale_, 0.1f, 0.1f, 50.0f))
-		{
-			if (handModels_[1])
-				handModels_[1]->SetPlacement(handPosition_, handScale_);
-		}
-
-		else if (ImGui::DragFloat3("Position", glm::value_ptr(handPosition_), 0.05f))
-		{
-			if (handModels_[1]) handModels_[1]->SetPlacement(handPosition_, handScale_);
-		}
-
-		if (ImGui::CollapsingHeader("Bones"))
-			for (const std::string& bone : debugHand->GetBoneNames())
-				ImGui::BulletText("%s", bone.c_str());
 		ImGui::End();
 	}
 
