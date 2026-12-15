@@ -124,7 +124,8 @@ public:
 		CreateControllerCubes();
 		// Landing strip / throwing lane removed: the player floats in the
 		// open tunnel instead of standing on a floor.
-		CreateTunnel();
+		if (tunnelEnabled_)
+			CreateTunnel();
 		CreateBow();
 	}
 
@@ -1400,7 +1401,7 @@ private:
 
 	std::unique_ptr<ChunkManager> chunkManager = std::make_unique<ChunkManager>(4);
 	std::unique_ptr<fe::TunnelGenerator> tunnel_;
-	bool tunnelEnabled_ = true;
+	bool tunnelEnabled_ = false;
 	float tunnelRadius_ = 8.0f;
 	int tunnelSegments_ = 4;
 	float tunnelFlowSpeed_ = 8.0f;
