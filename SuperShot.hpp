@@ -590,7 +590,7 @@ public:
 			model->SetGrip(gripValues[i]);
 		}
 
-		UpdateBow(dt, gripPos, gripRot, poseActive, gripDown, aimPos, aimRot, useAim || poseActive[1]);
+		UpdateBow(dt, input, gripPos, gripRot, poseActive, gripDown, aimPos, aimRot, useAim || poseActive[1]);
 
 		if (grabbed_)
 		{
@@ -640,6 +640,7 @@ public:
 	}
 
 	void UpdateBow(float dt,
+		const fe::xr::OpenXR::InputState &input,
 		const glm::vec3 gripPos[2], const glm::quat gripRot[2], const bool poseActive[2], const bool gripDown[2],
 		const glm::vec3 &rightAimPos, const glm::quat &rightAimRot, bool rightAimActive)
 	{
@@ -676,12 +677,16 @@ public:
 
 		const glm::quat leftRot = gripRot[0];
 		const glm::vec3 leftPos = gripPos[0];
-		// Arrow points forward from the left hand; pulling moves it backward.
-		// Rotate aim 90deg forward from the hand's local frame so arrows don't point up.
-		const glm::quat aimSpace = leftRot * glm::angleAxis(glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
-		const glm::vec3 backDir = glm::normalize(aimSpace * glm::vec3(0.0f, 0.0f, 1.0f));   // toward player
-		const glm::vec3 forwardDir = -backDir;                                              // shot direction
-		const glm::vec3 tip = leftPos + aimSpace * glm::vec3(0.0f, -0.02f, 0.0f);
+		// Use pointer/aim space for natural forward direction (same as ray cast).
+		const bool leftAimActive = input.leftAimPoseActive;
+		const glm::quat leftAimRot = leftAimActive ? input.leftAimOrientation : leftRot;
+		const glm::vec3 forwardDir = glm::normalize(leftAimRot * glm::vec3(0.0f, 0.0f, -1.0f)); // pointer forward
+		const glm::vec3 backDir = -forwardDir;
+		const glm::vec3 upDir = glm::normalize(leftAimRot * glm::vec3(0.0f, 1.0f, 0.0f));
+		// Bow/arrow are attached to the left hand position, but oriented like the pointer.
+		// Local +Z becomes pointer-forward; local +Y stays up.
+		const glm::quat pointerOrient = leftAimRot * glm::angleAxis(glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		const glm::vec3 tip = leftPos + upDir * (-0.02f);
 		const glm::vec3 arrowRestPos = tip + forwardDir * (arrowLength_ * 0.5f);
 		const glm::vec3 nockRest = arrowRestPos; // grab/pull reference (arrow rest)
 
@@ -799,10 +804,10 @@ public:
 
 		bowRightGripWasDown_ = rightGripNow;
 
-		// Bow body: simple vertical rectangle attached to left hand, rotated to face forward.
+		// Bow body: simple vertical rectangle attached to left hand, oriented in pointer/aim space.
 		bowRod_->SetPosition(tip);
-		bowRod_->SetOrientation(aimSpace);
-		bowRod_->SetScale(glm::vec3(0.025f, 0.06f, 0.32f)); // tall in local Z (maps to up in aimSpace)
+		bowRod_->SetOrientation(pointerOrient);
+		bowRod_->SetScale(glm::vec3(0.025f, 0.32f, 0.06f)); // width (X), height (Y/up), thickness (Z/forward)
 		bowRod_->visible = leftActive;
 
 		// Always-ready arrow: sits in the hand and slides back with pull.
