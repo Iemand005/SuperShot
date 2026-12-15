@@ -1157,8 +1157,6 @@ public:
 		if (showDebugUI)
 			DrawDebugUI();
 
-		fe::EditableGame::DrawDebugUI();
-
 		EndFrame();
 	}
 
@@ -1253,6 +1251,8 @@ public:
 
 	void DrawDebugUI()
 	{
+		fe::EditableGame::DrawDebugUI();
+
 		ImGui::Begin("SuperFlight");
 
 		if (ImGui::CollapsingHeader("Terrain"))
