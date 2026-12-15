@@ -264,21 +264,6 @@ public:
 		return object;
 	}
 
-	void CreateThrowingLane()
-	{
-		const glm::vec3 base(0.0f, 0.0f, -24.0f);
-		struct Part { const char *name; glm::vec3 color; glm::vec3 size; glm::vec3 offset; };
-		const Part parts[] = {
-			{"ThrowingLaneFloor", {0.38f, 0.40f, 0.43f}, {15.0f, 0.2f, 80.0f}, {0.0f, 30.1f, 0.10f}},
-			{"ThrowingLaneLeftWall", {0.26f, 0.30f, 0.34f}, {0.2f, 0.8f, 80.0f}, {-7.4f, 30.4f, 0.0f}},
-			{"ThrowingLaneRightWall", {0.26f, 0.30f, 0.34f}, {0.2f, 0.8f, 80.0f}, {7.4f, 30.4f, 0.0f}},
-		};
-		for (const auto &part : parts)
-		{
-			AddSolidBox(part.name, part.color, part.size, base + part.offset);
-		}
-	}
-
 	std::shared_ptr<fe::Object> CreateBowl()
 	{
 		constexpr int segments = 24;
@@ -368,58 +353,6 @@ public:
 				bowl->SetPhysicsObject(std::move(body));
 		}
 		return bowl;
-	}
-
-	void CreateTable()
-	{
-		if (!tableParts_.empty())
-			return;
-
-		const glm::vec3 topSize(1.6f, 0.12f, 0.9f);
-		const float legHeight = 0.84f;
-		const float legSize = 0.1f;
-		const glm::vec3 topOffset(0.0f, legHeight + topSize.y * 0.5f, 0.0f);
-
-		auto addPart = [&](const char *name, glm::vec3 color, glm::vec3 size, glm::vec3 offset) {
-			auto object = AddSolidBox(name, color, size, glm::vec3(0.0f));
-			tableParts_.push_back({object, offset});
-		};
-
-		addPart("TableTop", {0.55f, 0.38f, 0.22f}, topSize, topOffset);
-		const float legX[2] = {-0.65f, 0.65f};
-		const float legZ[2] = {-0.32f, 0.32f};
-		for (float x : legX)
-			for (float z : legZ)
-				addPart("TableLeg", {0.35f, 0.24f, 0.14f},
-					glm::vec3(legSize, legHeight, legSize),
-					glm::vec3(x, legHeight * 0.5f, z));
-
-		bowl_ = CreateBowl();
-		scene->AddObject(bowl_);
-	}
-
-	void PlaceTable(float floorY)
-	{
-		CreateTable();
-
-		const glm::vec3 base(0.0f, floorY, 8.4f);
-		for (auto &part : tableParts_)
-		{
-			const glm::vec3 position = base + part.offset;
-			part.object->SetPosition(position);
-			if (part.object->physicsObject)
-				part.object->physicsObject->SetPosition(position);
-		}
-
-		// Small bowl sits on the tabletop, slightly to the side of the debug hand.
-		bowlCenter_ = base + glm::vec3(0.45f, tableTopSurfaceY, 0.0f);
-		if (bowl_)
-		{
-			bowl_->SetPosition(bowlCenter_);
-			if (bowl_->physicsObject)
-				bowl_->physicsObject->SetPosition(bowlCenter_);
-		}
-		tableFloorY_ = floorY;
 	}
 
 	void CreateControllerCubes()
@@ -744,9 +677,11 @@ public:
 		const glm::quat leftRot = gripRot[0];
 		const glm::vec3 leftPos = gripPos[0];
 		// Arrow points forward from the left hand; pulling moves it backward.
-		const glm::vec3 backDir = glm::normalize(leftRot * glm::vec3(0.0f, 0.0f, 1.0f));   // toward player
+		// Rotate aim 90deg forward from the hand's local frame so arrows don't point up.
+		const glm::quat aimSpace = leftRot * glm::angleAxis(glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+		const glm::vec3 backDir = glm::normalize(aimSpace * glm::vec3(0.0f, 0.0f, 1.0f));   // toward player
 		const glm::vec3 forwardDir = -backDir;                                              // shot direction
-		const glm::vec3 tip = leftPos + leftRot * glm::vec3(0.0f, -0.02f, 0.0f);
+		const glm::vec3 tip = leftPos + aimSpace * glm::vec3(0.0f, -0.02f, 0.0f);
 		const glm::vec3 arrowRestPos = tip + forwardDir * (arrowLength_ * 0.5f);
 		const glm::vec3 nockRest = arrowRestPos; // grab/pull reference (arrow rest)
 
