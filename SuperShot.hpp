@@ -442,6 +442,36 @@ public:
 		return glm::angleAxis(std::acos(c), glm::normalize(glm::cross(f, t)));
 	}
 
+	static bool SegmentIntersectsAABB(const glm::vec3 &p0, const glm::vec3 &p1,
+		const glm::vec3 &bmin, const glm::vec3 &bmax)
+	{
+		const glm::vec3 d = p1 - p0;
+		float tmin = 0.0f;
+		float tmax = 1.0f;
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			const float dir = d[axis];
+			const float origin = p0[axis];
+			if (std::abs(dir) < 1e-6f)
+			{
+				if (origin < bmin[axis] || origin > bmax[axis])
+					return false;
+			}
+			else
+			{
+				const float inv = 1.0f / dir;
+				float t1 = (bmin[axis] - origin) * inv;
+				float t2 = (bmax[axis] - origin) * inv;
+				if (t1 > t2) std::swap(t1, t2);
+				tmin = std::max(tmin, t1);
+				tmax = std::min(tmax, t2);
+				if (tmin > tmax)
+					return false;
+			}
+		}
+		return true;
+	}
+
 	void UpdateControllerCubes(float dt)
 	{
 		const auto input = GetWorldInputState();
@@ -859,7 +889,7 @@ public:
 		scene->AddObject(arrow);
 		// Ensure visual scale sticks (same rod shape as the ready arrow in-hand).
 		arrow->SetScale(ArrowVisualScale());
-		arrows_.push_back({arrow, arrowLifeSeconds_});
+		arrows_.push_back({arrow, spawnPos, arrowLifeSeconds_});
 		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.15f + 0.75f * pullRatio, 0.06f);
 		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.10f + 0.35f * pullRatio, 0.05f);
 	}
@@ -899,23 +929,33 @@ public:
 			t.life -= dt;
 		}
 
+		// Arrow-vs-target collision: sweep arrow center segment against expanded target AABB.
+		// This prevents fast arrows tunneling through cubes between frames.
 		for (auto &a : arrows_)
 		{
 			if (!a.object) continue;
 			a.life -= dt;
-			if (a.object->physicsObject)
-				a.object->SetPosition(a.object->physicsObject->GetPosition());
-		}
+			const glm::vec3 curr = a.object->physicsObject ? a.object->physicsObject->GetPosition() : a.object->state.position;
+			const glm::vec3 prev = a.prevPos;
+			a.object->SetPosition(curr);
 
-		// Simple arrow-vs-target collision: remove cube target on hit.
-		for (auto &a : arrows_)
-		{
-			if (!a.object || a.life <= 0.0f) continue;
+			if (a.life <= 0.0f) {
+				a.prevPos = curr;
+				continue;
+			}
+
 			for (auto &t : targets_)
 			{
 				if (!t.object || t.life <= 0.0f) continue;
-				const float hitDist = 0.22f + arrowRadius_;
-				if (glm::length(a.object->state.position - t.object->state.position) <= hitDist)
+				const glm::vec3 center = t.object->state.position;
+				// Target cube is 0.35 units wide; expand by arrow radius + small slop.
+				const float half = 0.175f * std::max(0.1f, t.object->state.scale.x) + arrowRadius_ + 0.04f;
+				const glm::vec3 bmin = center - glm::vec3(half);
+				const glm::vec3 bmax = center + glm::vec3(half);
+				const glm::vec3 clamped = glm::clamp(curr, bmin, bmax);
+				const bool inside = (glm::length(curr - clamped) <= 0.0001f);
+				const bool sweptHit = SegmentIntersectsAABB(prev, curr, bmin, bmax);
+				if (inside || sweptHit)
 				{
 					t.life = 0.0f;
 					a.life = 0.0f;
@@ -924,9 +964,11 @@ public:
 					t.object.reset();
 					a.object.reset();
 					GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.4f, 0.04f);
+					GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.2f, 0.03f);
 					break;
 				}
 			}
+			a.prevPos = curr;
 		}
 
 		auto cleanArrows = [&](auto &arr) {
@@ -1394,6 +1436,7 @@ private:
 
 	struct ArrowShot {
 		std::shared_ptr<fe::Object> object;
+		glm::vec3 prevPos{0.0f};
 		float life = 0.0f;
 	};
 	struct TargetCube {
