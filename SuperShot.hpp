@@ -680,7 +680,7 @@ public:
 		auto &xr = GetOpenXR();
 		// Fallback for platforms where squeeze/grip isn't exposed the same way:
 		// allow right trigger to grab/pull too.
-		const bool rightGripNow = gripDown[1] || xr.IsButtonHeld(fe::xr::OpenXR::Button::RightTrigger);
+		const bool rightGripNow = gripDown[1]; // grip only; trigger should not fire the bow
 		const bool rightGripPressed = rightGripNow && !bowRightGripWasDown_;
 		const bool rightGripReleased = !rightGripNow && bowRightGripWasDown_;
 
@@ -709,13 +709,15 @@ public:
 		const glm::vec3 leftPos = gripPos[0];
 		// Use pointer/aim space for natural forward direction (same as ray cast).
 		const bool leftAimActive = input.leftAimPoseActive;
-		const glm::quat leftAimRot = leftAimActive ? input.leftAimOrientation : leftRot;
-		const glm::vec3 forwardDir = glm::normalize(leftAimRot * glm::vec3(0.0f, 0.0f, -1.0f)); // pointer forward
+		// Nudge aim slightly left from the controller ray so holding the bow out feels natural.
+		const glm::quat aimYawLeft = glm::angleAxis(glm::radians(18.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		const glm::quat bowAimRot = (leftAimActive ? input.leftAimOrientation : leftRot) * aimYawLeft;
+		const glm::vec3 forwardDir = glm::normalize(bowAimRot * glm::vec3(0.0f, 0.0f, -1.0f)); // pointer forward
 		const glm::vec3 backDir = -forwardDir;
-		const glm::vec3 upDir = glm::normalize(leftAimRot * glm::vec3(0.0f, 1.0f, 0.0f));
+		const glm::vec3 upDir = glm::normalize(bowAimRot * glm::vec3(0.0f, 1.0f, 0.0f));
 		// Bow/arrow are attached to the left hand position, but oriented like the pointer.
 		// Local +Z becomes pointer-forward; local +Y stays up.
-		const glm::quat pointerOrient = leftAimRot * glm::angleAxis(glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		const glm::quat pointerOrient = bowAimRot * glm::angleAxis(glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 		const glm::vec3 tip = leftPos + upDir * (-0.02f);
 		const glm::vec3 arrowRestPos = tip + forwardDir * (arrowLength_ * 0.5f);
 		const glm::vec3 nockRest = arrowRestPos; // grab/pull reference (arrow rest)
