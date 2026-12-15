@@ -746,6 +746,7 @@ public:
 				fe::Log("[SuperShot] Right grip/trigger released (left hand/bow not active)");
 			bowGrabbed_ = false;
 			bowPull_ = 0.0f;
+			bowGrabPullOffset_ = 0.0f;
 			bowHapticTimer_ = 0.0f;
 			bowRightGripWasDown_ = rightGripNow;
 			return;
@@ -791,14 +792,17 @@ public:
 			if (bowPull_ >= bowMinPullToFire_)
 			{
 				fe::Log("[SuperShot] Bow shoot release (pull=" + std::to_string(bowPull_) + ")");
+				std::cout << "[SuperShot] Bow shoot release pull=" << bowPull_ << std::endl;
 				FireArrow(tip, -backDir, bowPull_ / bowMaxPull_);
 			}
 			else
 			{
 				fe::Log("[SuperShot] Bow released without firing (pull too small)");
+				std::cout << "[SuperShot] Bow released without firing pull=" << bowPull_ << std::endl;
 			}
 			bowGrabbed_ = false;
 			bowPull_ = 0.0f;
+			bowGrabPullOffset_ = 0.0f;
 			bowHapticTimer_ = 0.0f;
 		}
 
@@ -832,9 +836,12 @@ public:
 				if (inRange && (rightGripPressed || rightGripNow))
 				{
 					bowGrabbed_ = true;
+					// Remember where on the rod the hand grabbed so pulling works from middle/tip too.
+					bowGrabPullOffset_ = glm::dot(rightPos - nockRest, backDir);
 					bowPull_ = 0.0f;
 					bowHapticTimer_ = 0.0f;
 					fe::Log("[SuperShot] Bow GRABBED");
+					std::cout << "[SuperShot] Bow GRABBED offset=" << bowGrabPullOffset_ << std::endl;
 					xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.35f, 0.04f);
 					xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.2f, 0.03f);
 				}
@@ -848,7 +855,7 @@ public:
 		else
 		{
 			// Pull by moving the right hand toward the player along the rod axis.
-			const float rawPull = glm::dot(rightPos - nockRest, backDir);
+			const float rawPull = glm::dot(rightPos - nockRest, backDir) - bowGrabPullOffset_;
 			bowPull_ = std::clamp(rawPull, 0.0f, bowMaxPull_);
 			bowHapticTimer_ -= dt;
 			if (bowHapticTimer_ <= 0.0f)
@@ -1429,6 +1436,7 @@ private:
 	bool bowGrabbed_ = false;
 	bool bowRightGripWasDown_ = false;
 	float bowPull_ = 0.0f;
+	float bowGrabPullOffset_ = 0.0f;
 	float bowMaxPull_ = 0.35f;
 	float bowMinPullToFire_ = 0.06f;
 	float bowGrabRadius_ = 0.30f;
