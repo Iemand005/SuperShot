@@ -734,10 +734,19 @@ public:
 
 		const glm::quat leftRot = gripRot[0];
 		const glm::vec3 leftPos = gripPos[0];
-		// Tip sits at the left hand; rod extends back toward the player (+local Z in this setup).
+		// Tip sits at the left hand; rod extends back toward the player (+local Z in grip space).
 		const glm::vec3 backDir = glm::normalize(leftRot * glm::vec3(0.0f, 0.0f, 1.0f));
 		const glm::vec3 tip = leftPos;
 		const glm::vec3 nockRest = tip + backDir * bowRodLength_;
+
+		// Distance from right hand to the rod segment (makes grabbing forgiving).
+		const auto distToSegment = [&](const glm::vec3 &p) {
+			const glm::vec3 ab = nockRest - tip;
+			const float ab2 = glm::dot(ab, ab);
+			const float t = ab2 > 1e-6f ? std::clamp(glm::dot(p - tip, ab) / ab2, 0.0f, 1.0f) : 0.0f;
+			const glm::vec3 closest = tip + ab * t;
+			return glm::length(p - closest);
+		};
 
 		if (bowGrabbed_ && (!poseActive[1] || !gripDown[1]))
 		{
@@ -750,10 +759,13 @@ public:
 
 		if (!bowGrabbed_)
 		{
-			if (poseActive[1] && gripDown[1] && !grabbed_)
+			const bool rightCanGrab = poseActive[1] && gripDown[1] && !grabbed_;
+			if (rightCanGrab)
 			{
-				const float grabDist = glm::length(gripPos[1] - nockRest);
-				if (grabDist < bowGrabRadius_)
+				const float grabDist = distToSegment(gripPos[1]);
+				// Also allow grabbing near the left-hand/tip area for a more natural "grab arrow" feel.
+				const float tipDist = glm::length(gripPos[1] - tip);
+				if (grabDist < bowGrabRadius_ || tipDist < bowGrabRadius_)
 				{
 					bowGrabbed_ = true;
 					bowPull_ = 0.0f;
@@ -766,7 +778,9 @@ public:
 		else
 		{
 			// Pull by moving the right hand toward the player along the rod axis.
-			bowPull_ = std::clamp(glm::dot(gripPos[1] - nockRest, backDir), 0.0f, bowMaxPull_);
+			// Allow a small pre-load when grabbing near the middle/tip.
+			const float rawPull = glm::dot(gripPos[1] - nockRest, backDir);
+			bowPull_ = std::clamp(rawPull, 0.0f, bowMaxPull_);
 			bowHapticTimer_ -= dt;
 			if (bowHapticTimer_ <= 0.0f)
 			{
@@ -1340,7 +1354,7 @@ private:
 	float bowPull_ = 0.0f;
 	float bowMaxPull_ = 0.35f;
 	float bowMinPullToFire_ = 0.06f;
-	float bowGrabRadius_ = 0.10f;
+	float bowGrabRadius_ = 0.16f;
 	float bowRodLength_ = 0.55f;
 	float bowHapticTimer_ = 0.0f;
 	float arrowRadius_ = 0.025f;
