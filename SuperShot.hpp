@@ -7,6 +7,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <deque>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -93,6 +94,7 @@ public:
 
 		HandleXRInputs();
 		UpdateControllerCubes(dt);
+		UpdateProjectilesAndTargets(dt);
 
 		RespawnIfFell();
 		ApplyVREyeHeight();
@@ -106,6 +108,7 @@ public:
 		// Terrain is disabled; keep the player floating in the tunnel.
 		HandleXRInputs();
 		UpdateControllerCubes(dt);
+		UpdateProjectilesAndTargets(dt);
 
 		RespawnIfFell();
 		ApplyVREyeHeight();
@@ -122,6 +125,7 @@ public:
 		// Landing strip / throwing lane removed: the player floats in the
 		// open tunnel instead of standing on a floor.
 		CreateTunnel();
+		CreateBow();
 	}
 
 	// The tunnel is anchored to the player and streams past them: the camera
@@ -447,6 +451,13 @@ public:
 			hands_[i].cube->visible = active[i];
 		}
 	}
+
+	void CreateBow()
+	{
+		bowRod_ = AddCube("BowRod", {0.55f, 0.35f, 0.18f}, 1.0f, playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
+		bowRod_->state.scale = glm::vec3(0.03f, 0.03f, bowRodLength_);
+		bowRod_->visible = false;
+	}
 	
 	std::shared_ptr<fe::Object> SpawnBallInBowl(const char *name, glm::vec3 color)
 	{
@@ -485,6 +496,27 @@ public:
 	static fe::xr::OpenXR::Hand XRHand(size_t index)
 	{
 		return index == 0 ? fe::xr::OpenXR::Hand::Left : fe::xr::OpenXR::Hand::Right;
+	}
+
+	static glm::quat RotationFromTo(const glm::vec3 &from, const glm::vec3 &to)
+	{
+		const float fromLen = glm::length(from);
+		const float toLen = glm::length(to);
+		if (fromLen < 1e-6f || toLen < 1e-6f)
+			return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		const glm::vec3 f = from / fromLen;
+		const glm::vec3 t = to / toLen;
+		const float c = glm::clamp(glm::dot(f, t), -1.0f, 1.0f);
+		if (c > 0.9999f)
+			return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		if (c < -0.9999f)
+		{
+			glm::vec3 axis = glm::cross(glm::vec3(1.0f, 0.0f, 0.0f), f);
+			if (glm::dot(axis, axis) < 1e-6f)
+				axis = glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), f);
+			return glm::angleAxis(3.14159265359f, glm::normalize(axis));
+		}
+		return glm::angleAxis(std::acos(c), glm::normalize(glm::cross(f, t)));
 	}
 
 	void UpdateControllerCubes(float dt)
@@ -581,7 +613,7 @@ public:
 		const bool useAim = input.rightAimPoseActive;
 		const glm::vec3 aimPos = useAim ? input.rightAimPosition : gripPos[1];
 		const glm::quat aimRot = useAim ? input.rightAimOrientation : gripRot[1];
-		if (useAim || poseActive[1]) {
+		if ((useAim || poseActive[1]) && !bowGrabbed_) {
 			laserActive_ = true;
 			laserOrigin_ = aimPos;
 			laserDir_ = glm::normalize(aimRot * glm::vec3(0.0f, 0.0f, -1.0f));
@@ -635,6 +667,8 @@ public:
 			model->SetGrip(gripValues[i]);
 		}
 
+		UpdateBow(dt, gripPos, gripRot, poseActive, gripDown);
+
 		if (grabbed_)
 		{
 			const size_t i = static_cast<size_t>(grabbedHand_);
@@ -662,9 +696,12 @@ public:
 
 		for (size_t i = 0; i < 2; ++i)
 			if (gripDown[i] && poseActive[i]) {
+				// Right grip is reserved for bow pulling while the bow is active.
+				if (i == 1 && bowRod_ && bowRod_->visible)
+					continue;
 				std::shared_ptr<fe::Object> object = findTouched(gripPos[i], hands_[i].scale);
 				bool byLaser = false;
-				if (!object && i == 1 && laserHit_ && laserHitObject_) {
+				if (!object && i == 1 && laserHit_ && laserHitObject_ && !bowGrabbed_) {
 					object = laserHitObject_;
 					byLaser = true;
 				}
@@ -677,6 +714,221 @@ public:
 			}
 
 
+	}
+
+	void UpdateBow(float dt,
+		const glm::vec3 gripPos[2], const glm::quat gripRot[2], const bool poseActive[2], const bool gripDown[2])
+	{
+		if (!bowRod_)
+			return;
+
+		const bool leftActive = poseActive[0];
+		bowRod_->visible = leftActive;
+		if (!leftActive)
+		{
+			bowGrabbed_ = false;
+			bowPull_ = 0.0f;
+			bowHapticTimer_ = 0.0f;
+			return;
+		}
+
+		const glm::quat leftRot = gripRot[0];
+		const glm::vec3 leftPos = gripPos[0];
+		// Tip sits at the left hand; rod extends back toward the player (+local Z in this setup).
+		const glm::vec3 backDir = glm::normalize(leftRot * glm::vec3(0.0f, 0.0f, 1.0f));
+		const glm::vec3 tip = leftPos;
+		const glm::vec3 nockRest = tip + backDir * bowRodLength_;
+
+		if (bowGrabbed_ && (!poseActive[1] || !gripDown[1]))
+		{
+			if (bowPull_ >= bowMinPullToFire_)
+				FireArrow(tip, -backDir, bowPull_ / bowMaxPull_);
+			bowGrabbed_ = false;
+			bowPull_ = 0.0f;
+			bowHapticTimer_ = 0.0f;
+		}
+
+		if (!bowGrabbed_)
+		{
+			if (poseActive[1] && gripDown[1] && !grabbed_)
+			{
+				const float grabDist = glm::length(gripPos[1] - nockRest);
+				if (grabDist < bowGrabRadius_)
+				{
+					bowGrabbed_ = true;
+					bowPull_ = 0.0f;
+					bowHapticTimer_ = 0.0f;
+					GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.35f, 0.04f);
+					GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.2f, 0.03f);
+				}
+			}
+		}
+		else
+		{
+			// Pull by moving the right hand toward the player along the rod axis.
+			bowPull_ = std::clamp(glm::dot(gripPos[1] - nockRest, backDir), 0.0f, bowMaxPull_);
+			bowHapticTimer_ -= dt;
+			if (bowHapticTimer_ <= 0.0f)
+			{
+				const float pullRatio = bowMaxPull_ > 0.0f ? (bowPull_ / bowMaxPull_) : 0.0f;
+				const float amp = 0.05f + 0.65f * pullRatio;
+				GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, amp, 0.03f);
+				GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.03f + 0.20f * pullRatio, 0.03f);
+				// Faster pulses as pull increases.
+				bowHapticTimer_ = 0.09f - 0.05f * pullRatio;
+			}
+		}
+
+		const glm::vec3 nock = nockRest + backDir * bowPull_;
+		const glm::vec3 center = (tip + nock) * 0.5f;
+		const glm::vec3 rodVec = nock - tip;
+		const float rodLen = std::max(0.05f, glm::length(rodVec));
+		glm::quat rodRot = leftRot;
+		if (rodLen > 1e-4f)
+		{
+			const glm::vec3 dir = rodVec / rodLen;
+			rodRot = RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), dir);
+		}
+		bowRod_->SetPosition(center);
+		bowRod_->SetOrientation(rodRot);
+		bowRod_->SetScale(glm::vec3(0.03f, 0.03f, rodLen));
+	}
+
+	void FireArrow(const glm::vec3 &tip, const glm::vec3 &dir, float pullRatio)
+	{
+		pullRatio = std::clamp(pullRatio, 0.0f, 1.0f);
+		if (pullRatio <= 0.01f)
+			return;
+
+		auto arrow = std::make_shared<fe::Object>(fe::Primitives::GenerateCube(1.0f));
+		arrow->name = "Arrow";
+		arrow->color = glm::vec3(0.95f, 0.92f, 0.75f);
+		arrow->isStatic = false;
+		arrow->SetScale(glm::vec3(arrowRadius_ * 2.0f, arrowRadius_ * 2.0f, arrowLength_));
+		const glm::vec3 spawnPos = tip + dir * (arrowLength_ * 0.5f + 0.03f);
+		arrow->SetPosition(spawnPos);
+		arrow->SetOrientation(RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), glm::normalize(dir)));
+
+		if (auto *physics = GetPhysicsFactory())
+		{
+			auto body = physics->CreateSphereObject(arrowRadius_, true);
+			if (body)
+			{
+				body->SetPosition(spawnPos);
+				body->SetRotation(arrow->state.orientation);
+				body->SetLinearVelocity(glm::normalize(dir) * (pullRatio * arrowMaxSpeed_));
+				body->SetAngularVelocity(glm::vec3(0.0f));
+				arrow->SetPhysicsObject(std::move(body));
+			}
+		}
+
+		scene->AddObject(arrow);
+		arrows_.push_back({arrow, arrowLifeSeconds_});
+		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.15f + 0.75f * pullRatio, 0.06f);
+		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.10f + 0.35f * pullRatio, 0.05f);
+	}
+
+	void SpawnTarget()
+	{
+		static int targetId = 0;
+		auto target = std::make_shared<fe::Object>(fe::Primitives::GenerateCube(0.35f));
+		target->name = "Target" + std::to_string(++targetId);
+		target->color = glm::vec3(0.95f, 0.25f, 0.2f);
+		target->isStatic = true;
+
+		const glm::vec3 center = player ? (player->state.position + glm::vec3(0.0f, 1.4f, -6.0f)) : glm::vec3(0.0f, 1.5f, -6.0f);
+		const float lane = ((static_cast<int>(targetId) % 5) - 2) * 0.8f;
+		const float y = ((static_cast<int>(targetId) % 3) - 1) * 0.5f;
+		const bool fromLeft = (targetId % 2) == 0;
+		const glm::vec3 pos = center + glm::vec3(fromLeft ? -6.0f : 6.0f, y, lane * 0.2f);
+		const glm::vec3 vel = glm::vec3(fromLeft ? 1.8f : -1.8f, 0.0f, 0.0f);
+		target->SetPosition(pos);
+		scene->AddObject(target);
+		targets_.push_back({target, vel, 12.0f});
+	}
+
+	void UpdateProjectilesAndTargets(float dt)
+	{
+		targetSpawnTimer_ -= dt;
+		if (targetSpawnTimer_ <= 0.0f)
+		{
+			SpawnTarget();
+			targetSpawnTimer_ = 1.2f;
+		}
+
+		for (auto &t : targets_)
+		{
+			if (!t.object) continue;
+			t.object->SetPosition(t.object->state.position + t.velocity * dt);
+			t.life -= dt;
+		}
+
+		for (auto &a : arrows_)
+		{
+			if (!a.object) continue;
+			a.life -= dt;
+			if (a.object->physicsObject)
+				a.object->SetPosition(a.object->physicsObject->GetPosition());
+		}
+
+		// Simple arrow-vs-target collision: remove cube target on hit.
+		for (auto &a : arrows_)
+		{
+			if (!a.object || a.life <= 0.0f) continue;
+			for (auto &t : targets_)
+			{
+				if (!t.object || t.life <= 0.0f) continue;
+				const float hitDist = 0.22f + arrowRadius_;
+				if (glm::length(a.object->state.position - t.object->state.position) <= hitDist)
+				{
+					t.life = 0.0f;
+					a.life = 0.0f;
+					scene->RemoveObject(t.object);
+					scene->RemoveObject(a.object);
+					t.object.reset();
+					a.object.reset();
+					GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.4f, 0.04f);
+					break;
+				}
+			}
+		}
+
+		auto cleanArrows = [&](auto &arr) {
+			for (size_t i = 0; i < arr.size(); )
+			{
+				bool dead = !arr[i].object || arr[i].life <= 0.0f;
+				if (!dead)
+				{
+					const glm::vec3 p = arr[i].object->state.position;
+					const glm::vec3 c = player ? player->state.position : glm::vec3(0.0f);
+					if (glm::length(p - c) > 60.0f) dead = true;
+				}
+				if (dead)
+				{
+					if (arr[i].object) scene->RemoveObject(arr[i].object);
+					arr.erase(arr.begin() + static_cast<long long>(i));
+				}
+				else ++i;
+			}
+		};
+		cleanArrows(arrows_);
+
+		for (size_t i = 0; i < targets_.size(); )
+		{
+			bool dead = !targets_[i].object || targets_[i].life <= 0.0f;
+			if (!dead)
+			{
+				const glm::vec3 p = targets_[i].object->state.position;
+				const glm::vec3 c = player ? player->state.position : glm::vec3(0.0f);
+				if (std::abs(p.x - c.x) > 10.0f || p.y < -5.0f) dead = true;
+			}
+			if (dead)
+			{
+				if (targets_[i].object) scene->RemoveObject(targets_[i].object);
+				targets_.erase(targets_.begin() + static_cast<long long>(i));
+			}
+			else ++i;
+		}
 	}
 
 	void GrabObject(const std::shared_ptr<fe::Object> &object, int handIndex,
@@ -957,6 +1209,8 @@ public:
 		ImGui::Text("Holding: %s (%s)",
 			grabbed_ ? grabbed_->name.c_str() : "none",
 			grabbedHand_ < 0 ? "-" : (grabbedHand_ == 0 ? "left" : "right"));
+		ImGui::Text("Bow pull: %.2f / %.2f %s", bowPull_, bowMaxPull_, bowGrabbed_ ? "(grabbed)" : "");
+		ImGui::Text("Targets: %zu  Arrows: %zu", targets_.size(), arrows_.size());
 		ImGui::End();
 	}
 
@@ -1118,4 +1372,31 @@ private:
 	glm::vec3 grabOffset_{0.0f};
 	glm::quat grabRotation_{1.0f, 0.0f, 0.0f, 0.0f};
 	bool grabWasStatic_ = false;
+
+	// Simple bow/arrow prototype
+	std::shared_ptr<fe::Object> bowRod_;
+	bool bowGrabbed_ = false;
+	float bowPull_ = 0.0f;
+	float bowMaxPull_ = 0.35f;
+	float bowMinPullToFire_ = 0.06f;
+	float bowGrabRadius_ = 0.10f;
+	float bowRodLength_ = 0.55f;
+	float bowHapticTimer_ = 0.0f;
+	float arrowRadius_ = 0.025f;
+	float arrowLength_ = 0.35f;
+	float arrowMaxSpeed_ = 28.0f;
+	float arrowLifeSeconds_ = 8.0f;
+
+	struct ArrowShot {
+		std::shared_ptr<fe::Object> object;
+		float life = 0.0f;
+	};
+	struct TargetCube {
+		std::shared_ptr<fe::Object> object;
+		glm::vec3 velocity{0.0f};
+		float life = 0.0f;
+	};
+	std::vector<ArrowShot> arrows_;
+	std::vector<TargetCube> targets_;
+	float targetSpawnTimer_ = 0.5f;
 };
