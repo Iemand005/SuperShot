@@ -799,10 +799,10 @@ public:
 
 		bowRightGripWasDown_ = rightGripNow;
 
-		// Bow body: simple vertical rectangle attached to left hand.
+		// Bow body: simple vertical rectangle attached to left hand, rotated to face forward.
 		bowRod_->SetPosition(tip);
-		bowRod_->SetOrientation(leftRot);
-		bowRod_->SetScale(glm::vec3(0.025f, 0.32f, 0.06f));
+		bowRod_->SetOrientation(aimSpace);
+		bowRod_->SetScale(glm::vec3(0.025f, 0.06f, 0.32f)); // tall in local Z (maps to up in aimSpace)
 		bowRod_->visible = leftActive;
 
 		// Always-ready arrow: sits in the hand and slides back with pull.
