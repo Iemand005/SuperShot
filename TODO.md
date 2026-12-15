@@ -1,3 +1,3 @@
 I awnt the haptixcs to get internser the harder I pull and when I le go i want a haprtice fect that goes thump and feels like an arrow being flung, 
 
-woulddb e nice to have like a space design or so I want satisfying graphical animations and stuffs
+woulddb e nice to have like a space design or so I want satisfying graphical animations and stuffs 

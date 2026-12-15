@@ -1204,7 +1204,7 @@ public:
 				ImGui::TextDisabled("%s: up", buttonNames[i]);
 		ImGui::Text("Holding: %s (%s)",
 			grabbed_ ? grabbed_->name.c_str() : "none",
-			grabbedHand_ < 0 ? "-" : (grabbedHand_ == 0 ? "left" : "right"));
+			grabbedHand_ < 0 ? "-"   : (grabbedHand_ == 0 ? "left" : "right"));
 		ImGui::Text("Bow pull: %.2f / %.2f %s", bowPull_, bowMaxPull_, bowGrabbed_ ? "(grabbed)" : "");
 		ImGui::Text("Targets: %zu  Arrows: %zu", targets_.size(), arrows_.size());
 		ImGui::End();
