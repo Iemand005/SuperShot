@@ -667,7 +667,7 @@ public:
 			model->SetGrip(gripValues[i]);
 		}
 
-		UpdateBow(dt, gripPos, gripRot, poseActive, gripDown);
+		UpdateBow(dt, gripPos, gripRot, poseActive, gripDown, aimPos, aimRot, useAim || poseActive[1]);
 
 		if (grabbed_)
 		{
@@ -717,7 +717,8 @@ public:
 	}
 
 	void UpdateBow(float dt,
-		const glm::vec3 gripPos[2], const glm::quat gripRot[2], const bool poseActive[2], const bool gripDown[2])
+		const glm::vec3 gripPos[2], const glm::quat gripRot[2], const bool poseActive[2], const bool gripDown[2],
+		const glm::vec3 &rightAimPos, const glm::quat &rightAimRot, bool rightAimActive)
 	{
 		if (!bowRod_)
 			return;
@@ -728,6 +729,11 @@ public:
 		const bool rightGripNow = gripDown[1] || xr.IsButtonHeld(fe::xr::OpenXR::Button::RightTrigger);
 		const bool rightGripPressed = rightGripNow && !bowRightGripWasDown_;
 		const bool rightGripReleased = !rightGripNow && bowRightGripWasDown_;
+
+		// Some WebXR runtimes expose aim poses more reliably than grip poses.
+		const bool rightPoseActive = poseActive[1] || rightAimActive;
+		const glm::vec3 rightPos = poseActive[1] ? gripPos[1] : rightAimPos;
+		// const glm::quat rightRot = poseActive[1] ? gripRot[1] : rightAimRot; // reserved for future bow-hand alignment
 
 		const bool leftActive = poseActive[0];
 		bowRod_->visible = leftActive;
@@ -761,11 +767,25 @@ public:
 		};
 
 		if (rightGripPressed)
-			fe::Log("[SuperShot] Right grip/trigger pressed (bow hand active=" + std::string(poseActive[1] ? "1" : "0") + ", leftActive=1)");
+		{
+			fe::Log("[SuperShot] Right grip/trigger pressed (bow hand active=" + std::string(rightPoseActive ? "1" : "0")
+				+ ", gripPose=" + std::string(poseActive[1] ? "1" : "0")
+				+ ", aimPose=" + std::string(rightAimActive ? "1" : "0")
+				+ ", leftActive=1)");
+			std::cout << "[SuperShot] Right grip/trigger pressed bowHandActive=" << (rightPoseActive ? 1 : 0)
+				<< " gripPose=" << (poseActive[1] ? 1 : 0)
+				<< " aimPose=" << (rightAimActive ? 1 : 0)
+				<< " trigger=" << (xr.IsButtonHeld(fe::xr::OpenXR::Button::RightTrigger) ? 1 : 0)
+				<< " squeeze=" << (gripDown[1] ? 1 : 0) << std::endl;
+		}
 		if (rightGripReleased)
+		{
 			fe::Log("[SuperShot] Right grip/trigger released (bowGrabbed=" + std::string(bowGrabbed_ ? "1" : "0") + ", pull=" + std::to_string(bowPull_) + ")");
+			std::cout << "[SuperShot] Right grip/trigger released bowGrabbed=" << (bowGrabbed_ ? 1 : 0)
+				<< " pull=" << bowPull_ << std::endl;
+		}
 
-		if (bowGrabbed_ && (!poseActive[1] || !rightGripNow))
+		if (bowGrabbed_ && (!rightPoseActive || !rightGripNow))
 		{
 			if (bowPull_ >= bowMinPullToFire_)
 			{
@@ -783,21 +803,27 @@ public:
 
 		if (!bowGrabbed_)
 		{
-			const bool rightCanGrab = poseActive[1] && rightGripNow && !grabbed_;
-			if (rightGripPressed && poseActive[1] && !rightCanGrab && grabbed_)
+			const bool rightCanGrab = rightPoseActive && rightGripNow && !grabbed_;
+			if (rightGripPressed && rightPoseActive && !rightCanGrab && grabbed_)
 				fe::Log("[SuperShot] Bow grab blocked: other object already grabbed");
+			if (rightGripPressed && !rightPoseActive)
+				fe::Log("[SuperShot] Bow grab blocked: right hand pose not active");
 
 			if (rightCanGrab)
 			{
-				const float grabDist = distToSegment(gripPos[1]);
-				const float tipDist = glm::length(gripPos[1] - tip);
-				const float nockDist = glm::length(gripPos[1] - nockRest);
+				const float grabDist = distToSegment(rightPos);
+				const float tipDist = glm::length(rightPos - tip);
+				const float nockDist = glm::length(rightPos - nockRest);
 				if (rightGripPressed)
 				{
 					fe::Log("[SuperShot] Bow grab attempt: segDist=" + std::to_string(grabDist)
 						+ " tipDist=" + std::to_string(tipDist)
 						+ " nockDist=" + std::to_string(nockDist)
 						+ " radius=" + std::to_string(bowGrabRadius_));
+					std::cout << "[SuperShot] Bow grab attempt segDist=" << grabDist
+						<< " tipDist=" << tipDist
+						<< " nockDist=" << nockDist
+						<< " radius=" << bowGrabRadius_ << std::endl;
 				}
 
 				// Easier to grab on press; also allow hold-in-range as fallback.
@@ -814,13 +840,14 @@ public:
 				else if (rightGripPressed)
 				{
 					fe::Log("[SuperShot] Bow grab missed (out of range)");
+					std::cout << "[SuperShot] Bow grab missed (out of range)" << std::endl;
 				}
 			}
 		}
 		else
 		{
 			// Pull by moving the right hand toward the player along the rod axis.
-			const float rawPull = glm::dot(gripPos[1] - nockRest, backDir);
+			const float rawPull = glm::dot(rightPos - nockRest, backDir);
 			bowPull_ = std::clamp(rawPull, 0.0f, bowMaxPull_);
 			bowHapticTimer_ -= dt;
 			if (bowHapticTimer_ <= 0.0f)
@@ -1263,6 +1290,11 @@ public:
 			grabbed_ ? grabbed_->name.c_str() : "none",
 			grabbedHand_ < 0 ? "-"   : (grabbedHand_ == 0 ? "left" : "right"));
 		ImGui::Text("Bow pull: %.2f / %.2f %s", bowPull_, bowMaxPull_, bowGrabbed_ ? "(grabbed)" : "");
+		ImGui::Text("R pose grip:%d aim:%d  grip:%d trigger:%d",
+			input.rightGripPoseActive ? 1 : 0,
+			input.rightAimPoseActive ? 1 : 0,
+			xr.IsGripPressed(fe::xr::OpenXR::Hand::Right) ? 1 : 0,
+			xr.IsButtonHeld(fe::xr::OpenXR::Button::RightTrigger) ? 1 : 0);
 		ImGui::Text("Targets: %zu  Arrows: %zu", targets_.size(), arrows_.size());
 		ImGui::End();
 	}
@@ -1398,7 +1430,7 @@ private:
 	float bowPull_ = 0.0f;
 	float bowMaxPull_ = 0.35f;
 	float bowMinPullToFire_ = 0.06f;
-	float bowGrabRadius_ = 0.16f;
+	float bowGrabRadius_ = 0.30f;
 	float bowRodLength_ = 0.55f;
 	float bowHapticTimer_ = 0.0f;
 	float arrowRadius_ = 0.025f;
