@@ -422,23 +422,6 @@ public:
 		tableFloorY_ = floorY;
 	}
 
-	void UpdateTablePlacement()
-	{
-		const int surface = std::max({
-			chunkManager->GetSurfaceHeight(-1, 8),
-			chunkManager->GetSurfaceHeight(0, 8),
-			chunkManager->GetSurfaceHeight(-1, 9),
-			chunkManager->GetSurfaceHeight(0, 9)});
-		if (surface <= 0)
-			return;
-
-		const float floorY = static_cast<float>(surface);
-		if (!tableParts_.empty() && glm::abs(floorY - tableFloorY_) < 0.01f)
-			return;
-
-		PlaceTable(floorY);
-	}
-
 	void CreateControllerCubes()
 	{
 		const auto input = GetWorldInputState();
