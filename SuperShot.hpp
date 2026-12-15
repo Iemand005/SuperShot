@@ -462,7 +462,7 @@ public:
 
 		// A ready arrow that sits in the left hand and slides back when pulled.
 		bowArrow_ = AddCube("BowArrow", {0.90f, 0.88f, 0.72f}, 1.0f, playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
-		bowArrow_->state.scale = glm::vec3(arrowRadius_ * 1.6f, arrowRadius_ * 1.6f, arrowLength_);
+		bowArrow_->state.scale = ArrowVisualScale();
 		bowArrow_->visible = false;
 	}
 	
@@ -893,9 +893,14 @@ public:
 		{
 			bowArrow_->SetPosition(arrowPos);
 			bowArrow_->SetOrientation(RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), forwardDir));
-			bowArrow_->SetScale(glm::vec3(arrowRadius_ * 1.6f, arrowRadius_ * 1.6f, arrowLength_));
+			bowArrow_->SetScale(ArrowVisualScale());
 			bowArrow_->visible = leftActive;
 		}
+	}
+
+	glm::vec3 ArrowVisualScale() const
+	{
+		return glm::vec3(arrowRadius_ * 1.6f, arrowRadius_ * 1.6f, arrowLength_);
 	}
 
 	void FireArrow(const glm::vec3 &spawnPos, const glm::vec3 &dir, float pullRatio)
@@ -904,13 +909,14 @@ public:
 		if (pullRatio <= 0.01f)
 			return;
 
+		const glm::vec3 aimDir = glm::normalize(dir);
 		auto arrow = std::make_shared<fe::Object>(fe::Primitives::GenerateCube(1.0f));
 		arrow->name = "Arrow";
-		arrow->color = glm::vec3(0.95f, 0.92f, 0.75f);
+		arrow->color = glm::vec3(0.90f, 0.88f, 0.72f); // match ready-arrow color
 		arrow->isStatic = false;
-		arrow->SetScale(glm::vec3(arrowRadius_ * 1.6f, arrowRadius_ * 1.6f, arrowLength_));
+		arrow->SetScale(ArrowVisualScale());           // exact same visual size as bow arrow
 		arrow->SetPosition(spawnPos);
-		arrow->SetOrientation(RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), glm::normalize(dir)));
+		arrow->SetOrientation(RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), aimDir));
 
 		if (auto *physics = GetPhysicsFactory())
 		{
@@ -920,14 +926,16 @@ public:
 				body->SetPosition(spawnPos);
 				body->SetRotation(arrow->state.orientation);
 				// Stronger shot, especially at full pull.
-				const float speed = (6.0f + 34.0f * pullRatio * pullRatio);
-				body->SetLinearVelocity(glm::normalize(dir) * speed);
+				const float speed = (10.0f + 55.0f * pullRatio * pullRatio);
+				body->SetLinearVelocity(aimDir * speed);
 				body->SetAngularVelocity(glm::vec3(0.0f));
 				arrow->SetPhysicsObject(std::move(body));
 			}
 		}
 
 		scene->AddObject(arrow);
+		// Ensure visual scale sticks (same rod shape as the ready arrow in-hand).
+		arrow->SetScale(ArrowVisualScale());
 		arrows_.push_back({arrow, arrowLifeSeconds_});
 		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.15f + 0.75f * pullRatio, 0.06f);
 		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.10f + 0.35f * pullRatio, 0.05f);
