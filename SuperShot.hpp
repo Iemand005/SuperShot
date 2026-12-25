@@ -77,10 +77,9 @@ public:
 		const float dt = static_cast<float>(fpsCounter.deltaTime);
 		auto *window = getWindow<fe::SDLWindow>();
 
-		// Walking is disabled in SuperShot: the player stays in place and the
-		// tunnel streams around the camera rather than the camera travelling
-		// through it. Mouse look is unaffected.
-		// WalkingUpdate(window, dt);
+		// Keyboard controls re-enabled: WASD moves the player (Space up,
+		// LeftShift down, LeftCtrl sprint). Mouse look is unaffected.
+		WalkingUpdate(window, dt);
 
 		const bool spawnBallDown = window->IsKeyDown(SDL_SCANCODE_B);
 		if (spawnBallDown && !ballKeyWasDown_)
@@ -858,6 +857,14 @@ public:
 		return glm::vec3(arrowRadius_, arrowRadius_, arrowLength_);
 	}
 
+	void FireDesktopArrow()
+	{
+		if (!camera)
+			return;
+		// Fire from just in front of the camera along the aim direction, full draw.
+		FireArrow(camera->GetPos() + camera->front * 0.5f, camera->front, 1.0f);
+	}
+
 	void FireArrow(const glm::vec3 &spawnPos, const glm::vec3 &dir, float pullRatio)
 	{
 		pullRatio = std::clamp(pullRatio, 0.0f, 1.0f);
@@ -1175,6 +1182,8 @@ public:
 				{
 					if (!window->IsCapturingMouse())
 						window->StartMouseCapture();
+					else
+						FireDesktopArrow();
 				}
 				break;
 			case SDL_EVENT_WINDOW_RESIZED:
