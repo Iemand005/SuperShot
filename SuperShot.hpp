@@ -442,7 +442,7 @@ public:
 	}
 
 	static bool SegmentIntersectsAABB(const glm::vec3 &p0, const glm::vec3 &p1,
-		const glm::vec3 &bmin, const glm::vec3 &bmax)
+		const glm::vec3 &bmin, const glm::vec3 &bmax, float &hitT)
 	{
 		const glm::vec3 d = p1 - p0;
 		float tmin = 0.0f;
@@ -468,6 +468,7 @@ public:
 					return false;
 			}
 		}
+		hitT = tmin;
 		return true;
 	}
 
@@ -933,12 +934,21 @@ public:
 		for (auto &t : targets_)
 		{
 			if (!t.object) continue;
-			t.object->SetPosition(t.object->state.position + t.velocity * dt);
-			t.life -= dt;
+			if (!t.hit)
+			{
+				t.object->SetPosition(t.object->state.position + t.velocity * dt);
+				t.life -= dt;
+			}
+			else if (!t.object->physicsObject)
+			{
+				// No physics engine: fall back to simple gravity.
+				t.velocity.y -= 20.0f * dt;
+				t.object->SetPosition(t.object->state.position + t.velocity * dt);
+			}
 		}
 
-		// Arrow-vs-target collision: sweep arrow center segment against expanded target AABB.
-		// This prevents fast arrows tunneling through cubes between frames.
+		// Arrow-vs-target collision: sweep the arrow center segment against the
+		// expanded target box. This prevents fast arrows tunneling through cubes.
 		for (auto &a : arrows_)
 		{
 			if (!a.object) continue;
@@ -952,25 +962,72 @@ public:
 				continue;
 			}
 
+			const glm::quat arrowOrientation = a.object->state.orientation;
+			const glm::vec3 aimDir = glm::normalize(arrowOrientation * glm::vec3(0.0f, 0.0f, 1.0f));
+			const glm::vec3 arrowVel = a.object->physicsObject ? a.object->physicsObject->GetLinearVelocity() : glm::vec3(0.0f);
+
 			for (auto &t : targets_)
 			{
 				if (!t.object || t.life <= 0.0f) continue;
 				const glm::vec3 center = t.object->state.position;
 				// Target cube is 0.35 units wide; expand by arrow radius + small slop.
-				const float half = 0.175f * std::max(0.1f, t.object->state.scale.x) + arrowRadius_ + 0.04f;
+				const float half = 0.175f * std::max(0.1f, t.object->state.scale.x) + arrowRadius_ + 0.02f;
 				const glm::vec3 bmin = center - glm::vec3(half);
 				const glm::vec3 bmax = center + glm::vec3(half);
 				const glm::vec3 clamped = glm::clamp(curr, bmin, bmax);
 				const bool inside = (glm::length(curr - clamped) <= 0.0001f);
-				const bool sweptHit = SegmentIntersectsAABB(prev, curr, bmin, bmax);
+				float hitT = 0.0f;
+				const bool sweptHit = SegmentIntersectsAABB(prev, curr, bmin, bmax, hitT);
 				if (inside || sweptHit)
 				{
-					t.life = 0.0f;
-					a.life = 0.0f;
-					scene->RemoveObject(t.object);
+					if (inside) hitT = 1.0f;
+					const glm::vec3 hitPoint = prev + (curr - prev) * hitT;
+					// Embed the arrow tip a little into the target surface.
+					const glm::vec3 stuckWorldPos = hitPoint - aimDir * (arrowLength_ * 0.5f - 0.12f);
+
+					// Attach the stuck arrow as a child of the target so it falls with it.
+					auto stuck = std::make_unique<fe::Object>(fe::Primitives::GenerateCube(1.0f));
+					stuck->name = "StuckArrow";
+					stuck->color = a.object->color;
+					stuck->isStatic = true;
+					stuck->SetScale(ArrowVisualScale());
+					const glm::quat targetRot = t.object->state.orientation;
+					const glm::quat localRot = glm::inverse(targetRot) * arrowOrientation;
+					const float targetScale = std::max(0.1f, t.object->state.scale.x);
+					const glm::vec3 localPos = (glm::inverse(targetRot) * (stuckWorldPos - center)) / targetScale;
+					stuck->SetPosition(localPos);
+					stuck->SetOrientation(localRot);
+					t.object->AddChild(std::move(stuck));
+
+					// Remove the flying arrow. Its physics body is destroyed with it.
 					scene->RemoveObject(a.object);
-					t.object.reset();
 					a.object.reset();
+					a.life = 0.0f;
+
+					if (!t.hit)
+					{
+						t.hit = true;
+						if (auto *physics = GetPhysicsFactory())
+						{
+							auto body = physics->CreateObject(glm::vec3(0.35f) * targetScale, true, true);
+							if (body)
+							{
+								body->SetPosition(center);
+								body->SetRotation(t.object->state.orientation);
+								const float arrowSpeed = glm::length(arrowVel);
+								body->SetLinearVelocity(t.velocity + aimDir * (arrowSpeed * 0.12f));
+								const glm::vec3 offset = hitPoint - center;
+								body->SetAngularVelocity(glm::cross(offset, aimDir) * (2.0f + arrowSpeed * 0.05f));
+								t.object->SetPhysicsObject(std::move(body));
+							}
+						}
+						else
+						{
+							t.velocity += aimDir * (glm::length(arrowVel) * 0.12f);
+						}
+						// Physics engine present: gravity makes the hit target fall.
+						t.object->isStatic = false;
+					}
 					GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.4f, 0.04f);
 					GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.2f, 0.03f);
 					break;
@@ -1001,12 +1058,15 @@ public:
 
 		for (size_t i = 0; i < targets_.size(); )
 		{
-			bool dead = !targets_[i].object || targets_[i].life <= 0.0f;
+			bool dead = !targets_[i].object;
 			if (!dead)
 			{
 				const glm::vec3 p = targets_[i].object->state.position;
 				const glm::vec3 c = player ? player->state.position : glm::vec3(0.0f);
-				if (std::abs(p.x - c.x) > 10.0f || p.y < -5.0f) dead = true;
+				if (targets_[i].hit)
+					dead = p.y < -8.0f || glm::length(p - c) > 40.0f;
+				else
+					dead = targets_[i].life <= 0.0f || std::abs(p.x - c.x) > 10.0f || p.y < -5.0f;
 			}
 			if (dead)
 			{
@@ -1453,6 +1513,7 @@ private:
 		std::shared_ptr<fe::Object> object;
 		glm::vec3 velocity{0.0f};
 		float life = 0.0f;
+		bool hit = false;
 	};
 	std::vector<ArrowShot> arrows_;
 	std::vector<TargetCube> targets_;
