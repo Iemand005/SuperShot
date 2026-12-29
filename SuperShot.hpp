@@ -1482,7 +1482,7 @@ public:
 			{SDL_SCANCODE_SPACE, fe::Direction::Up}, {SDL_SCANCODE_LSHIFT, fe::Direction::Down}};
 		for (const auto &move : moves)
 			if (window->IsKeyDown(move.first))
-				player->Move(move.second, camera.get());Ha
+				player->Move(move.second, camera.get());
 	}
 
 	void SyncCameraToPlayer()
