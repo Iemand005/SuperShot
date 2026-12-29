@@ -1595,7 +1595,7 @@ public:
 	void ToggleDebugUI() override { fe::XRGame::ToggleDebugUI(); }
 	bool IsDebugUIVisible() const override { return fe::XRGame::IsDebugUIVisible(); }
 
-	void DrawUI() override
+	void drawUI() override
 	{
 		const bool showXR = IsInstanceValid();
 		const bool hasHandModel = (handModels_[0] && handModels_[0]->IsLoaded()) || (handModels_[1] && handModels_[1]->IsLoaded());
