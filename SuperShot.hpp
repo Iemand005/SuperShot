@@ -851,7 +851,7 @@ public:
 		const glm::quat pointerOrient = bowAimRot * glm::angleAxis(glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 		const glm::vec3 bowCenter = leftPos + upDir * (-0.02f);
 		const glm::vec3 tip = bowCenter;
-		constexpr float bowCurve = 0.045f;
+		constexpr float bowCurve = -0.045f;
 		const glm::vec3 nockRest = bowCenter + forwardDir * bowCurve;
 		const glm::vec3 arrowRestPos = nockRest + forwardDir * (arrowLength_ * 0.5f);
 
