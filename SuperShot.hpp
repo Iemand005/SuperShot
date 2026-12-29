@@ -1402,8 +1402,6 @@ public:
 		const glm::quat inverse = glm::inverse(handRot);
 		grabbed_ = object;
 		grabbedHand_ = handIndex;
-		grabbedByLaser_ = byLaser;
-		grabLaserDistance_ = glm::clamp(glm::length(object->state.position - laserOrigin_), 0.2f, laserMaxDistance_);
 		grabOffset_ = inverse * (object->state.position - handPos);
 		grabRotation_ = inverse * object->state.orientation;
 		grabWasStatic_ = object->isStatic;
@@ -1415,7 +1413,6 @@ public:
 	{
 		if (!grabbed_)
 			return;
-		grabbedByLaser_ = false;
 		if (grabbed_->physicsObject)
 		{
 			grabbed_->physicsObject->SetPosition(grabbed_->state.position);
