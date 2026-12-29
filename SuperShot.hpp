@@ -744,43 +744,6 @@ public:
 			hand.cube->SetScale(glm::vec3(hand.scale));
 		}
 
-		// Pointer ray from the right controller aim pose (used for laser + distance grab).
-		laserActive_ = false;
-		laserHit_ = false;
-		laserHitObject_.reset();
-		const bool useAim = input.rightAimPoseActive;
-		const glm::vec3 aimPos = useAim ? input.rightAimPosition : gripPos[1];
-		const glm::quat aimRot = useAim ? input.rightAimOrientation : gripRot[1];
-		if ((useAim || poseActive[1]) && !bowGrabbed_) {
-			laserActive_ = true;
-			laserOrigin_ = aimPos;
-			laserDir_ = glm::normalize(aimRot * glm::vec3(0.0f, 0.0f, -1.0f));
-			float closest = laserMaxDistance_;
-			for (const auto& object : grabbable_) {
-				if (!object) continue;
-				const glm::vec3 oc = laserOrigin_ - object->state.position;
-				const float radius = ballRadius_ * object->state.scale.x;
-				const float b = glm::dot(oc, laserDir_);
-				const float c = glm::dot(oc, oc) - radius * radius;
-				const float h = b * b - c;
-				if (h < 0.0f) continue;
-				const float t = -b - std::sqrt(h);
-				if (t >= 0.0f && t < closest) {
-					closest = t;
-					laserHit_ = true;
-					laserHitObject_ = object;
-				}
-			}
-			// Haptic feedback when laser first hits an object.
-			if (laserHit_ && !laserHitPrev_) {
-				GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.5f, 0.1f);
-			}
-			laserHitPrev_ = laserHit_;
-			laserEnd_ = laserOrigin_ + laserDir_ * closest;
-		} else {
-			laserHitPrev_ = false;
-		}
-
 		// Keep the hands at controller grip poses; the right aim pose drives the laser.
 		const glm::quat handRotationOffset = glm::angleAxis(glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
 		const float gripValues[2] = {input.leftGripValue, input.rightGripValue};
@@ -1791,18 +1754,6 @@ private:
 	float handGrip_ = 0.0f;
 	float handScale_ = 0.1f;
 	glm::vec3 handPosition_{0.0f, 32.0f, 8.4f};
-
-	// Pointer/laser state (right controller aim pose)
-	bool laserActive_ = false;
-	bool laserHit_ = false;
-	bool laserHitPrev_ = false;
-	glm::vec3 laserOrigin_{0.0f};
-	glm::vec3 laserDir_{0.0f, 0.0f, -1.0f};
-	glm::vec3 laserEnd_{0.0f};
-	float laserMaxDistance_ = 12.0f;
-	std::shared_ptr<fe::Object> laserHitObject_;
-	bool grabbedByLaser_ = false;
-	float grabLaserDistance_ = 1.0f;
 
 	struct HandRig
 	{
