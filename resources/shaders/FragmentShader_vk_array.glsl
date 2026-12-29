@@ -5,6 +5,7 @@ layout (location = 0) out vec4 FragColor;
 layout (location = 0) in vec3 Normal;
 layout (location = 1) in vec3 FragPos;
 layout (location = 2) in vec3 TexCoord;
+layout (location = 3) in vec4 ObjectColor;
 
 layout(binding = 0) uniform UBO {
     mat4 view;
@@ -31,9 +32,10 @@ void main()
 
     float light = 0.3 + 0.7 * NdotL;
 
-    vec3 lit = texColor.rgb * light;
+    vec4 baseColor = texColor * ObjectColor;
+    vec3 lit = baseColor.rgb * light;
 
     lit = mix(lit, lit * ambient, 0.3);
 
-    FragColor = vec4(lit, texColor.a);
+    FragColor = vec4(lit, baseColor.a);
 }
