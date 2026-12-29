@@ -767,6 +767,10 @@ public:
 			}
 			model->SetGrip(gripValues[i]);
 		}
+		
+		const bool useAim = input.rightAimPoseActive;
+		const glm::vec3 aimPos = useAim ? input.rightAimPosition : gripPos[1];
+		const glm::quat aimRot = useAim ? input.rightAimOrientation : gripRot[1];
 
 		UpdateBow(dt, input, gripPos, gripRot, poseActive, gripDown, aimPos, aimRot, useAim || poseActive[1]);
 
@@ -775,23 +779,6 @@ public:
 			const size_t i = static_cast<size_t>(grabbedHand_);
 			if (!gripDown[i] || !poseActive[i])
 				ReleaseGrabbedObject();
-			else
-			{
-				// When grabbed via laser, keep the object at the hit distance along the ray.
-				const glm::vec3 holdPos = (grabbedByLaser_ && laserActive_)
-					? (laserOrigin_ + laserDir_ * grabLaserDistance_)
-					: gripPos[i];
-				const glm::quat holdRot = (grabbedByLaser_ && laserActive_) ? aimRot : gripRot[i];
-				const glm::vec3 position = holdPos + holdRot * grabOffset_;
-				const glm::quat rotation = holdRot * grabRotation_;
-				grabbed_->SetPosition(position);
-				grabbed_->SetOrientation(rotation);
-				if (grabbed_->physicsObject)
-				{
-					grabbed_->physicsObject->SetPosition(position);
-					grabbed_->physicsObject->SetRotation(rotation);
-				}
-			}
 			return;
 		}
 
@@ -801,15 +788,9 @@ public:
 				if (i == 1 && bowRod_ && bowRod_->visible)
 					continue;
 				std::shared_ptr<fe::Object> object = findTouched(gripPos[i], hands_[i].scale);
-				bool byLaser = false;
-				if (!object && i == 1 && laserHit_ && laserHitObject_ && !bowGrabbed_) {
-					object = laserHitObject_;
-					byLaser = true;
-				}
 				if (object)
 				{
-					GrabObject(object, static_cast<int>(i), byLaser ? (laserOrigin_ + laserDir_ * grabLaserDistance_) : gripPos[i],
-						byLaser ? aimRot : gripRot[i], byLaser);
+					GrabObject(object, static_cast<int>(i), gripPos[i], gripRot[i]);
 					break;
 				}
 			}
@@ -1542,15 +1523,6 @@ public:
 			chunkBatcher_->Draw();
 		}
 #endif
-		// Render a pointer/laser line from the right controller aim pose.
-		if (laserActive_ && renderDevice && camera) {
-			const glm::vec4 color = laserHit_ ? glm::vec4(0.2f, 1.0f, 0.4f, 1.0f) : glm::vec4(1.0f, 0.3f, 0.2f, 1.0f);
-			const float verts[] = {
-				laserOrigin_.x, laserOrigin_.y, laserOrigin_.z, color.r, color.g, color.b, color.a,
-				laserEnd_.x,    laserEnd_.y,    laserEnd_.z,    color.r, color.g, color.b, color.a,
-			};
-			renderDevice->DrawDebugLines(verts, 2, camera->GetViewMatrix(), camera->GetProjectionMatrix());
-		}
 	}
 
 	void ProcessInput()
