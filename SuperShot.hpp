@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -30,6 +31,9 @@
 
 class SuperFlight : public fe::EditableGame
 {
+	struct ArrowShot;
+	struct TargetState;
+
 public:
 	explicit SuperFlight(fe::XRGameOptions options) : fe::EditableGame(options)
 	{
@@ -368,16 +372,198 @@ public:
 		}
 	}
 
+	std::shared_ptr<fe::Object> AddMeshObject(const char* name, fe::Mesh<> mesh,
+		glm::vec3 color, glm::vec3 position)
+	{
+		auto object = std::make_shared<fe::Object>(std::move(mesh));
+		object->name = name;
+		object->color = color;
+		object->state.position = position;
+		object->isStatic = true;
+		if (!object->meshes.empty())
+			object->meshes[0]->SetColor(glm::vec4(color, 1.0f));
+		scene->AddObject(object);
+		return object;
+	}
+
+	static void AppendTransformedMesh(std::vector<fe::Vertex>& vertices,
+		std::vector<unsigned int>& indices, const fe::Mesh<>& source,
+		const glm::vec3& translation, const glm::quat& rotation, const glm::vec3& scale)
+	{
+		const unsigned int offset = static_cast<unsigned int>(vertices.size());
+		const glm::vec3 inverseScale(
+			std::abs(scale.x) > 1e-6f ? 1.0f / scale.x : 1.0f,
+			std::abs(scale.y) > 1e-6f ? 1.0f / scale.y : 1.0f,
+			std::abs(scale.z) > 1e-6f ? 1.0f / scale.z : 1.0f);
+		for (auto vertex : source.vertices)
+		{
+			vertex.position = translation + rotation * glm::vec3(
+				vertex.position.x * scale.x, vertex.position.y * scale.y, vertex.position.z * scale.z);
+			const glm::vec3 localNormal(vertex.normal.x * inverseScale.x,
+				vertex.normal.y * inverseScale.y, vertex.normal.z * inverseScale.z);
+			vertex.normal = glm::normalize(rotation * localNormal);
+			vertices.push_back(vertex);
+		}
+		for (unsigned int index : source.indices)
+			indices.push_back(index + offset);
+	}
+
+	static fe::Mesh<> MakeConeMesh(float radius, float height, int sides = 8)
+	{
+		constexpr float pi = 3.14159265359f;
+		std::vector<fe::Vertex> vertices;
+		std::vector<unsigned int> indices;
+		for (int i = 0; i < sides; ++i)
+		{
+			const float angle = 2.0f * pi * static_cast<float>(i) / static_cast<float>(sides);
+			const float c = std::cos(angle);
+			const float s = std::sin(angle);
+			const glm::vec3 normal = glm::normalize(glm::vec3(c, s, 0.35f));
+			vertices.emplace_back(radius * c, radius * s, 0.0f,
+				normal.x, normal.y, normal.z, static_cast<float>(i) / sides, 0.0f);
+		}
+		const unsigned int tip = static_cast<unsigned int>(vertices.size());
+		vertices.emplace_back(0.0f, 0.0f, height, 0.0f, 0.0f, 1.0f, 0.5f, 1.0f);
+		const unsigned int baseCenter = static_cast<unsigned int>(vertices.size());
+		vertices.emplace_back(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.5f, 0.5f);
+		const unsigned int baseRing = static_cast<unsigned int>(vertices.size());
+		for (int i = 0; i < sides; ++i)
+		{
+			const float angle = 2.0f * pi * static_cast<float>(i) / static_cast<float>(sides);
+			vertices.emplace_back(radius * std::cos(angle), radius * std::sin(angle), 0.0f,
+				0.0f, 0.0f, -1.0f, static_cast<float>(i) / sides, 0.0f);
+		}
+		for (int i = 0; i < sides; ++i)
+		{
+			const int next = (i + 1) % sides;
+			indices.push_back(i); indices.push_back(next); indices.push_back(tip);
+			indices.push_back(baseCenter); indices.push_back(baseRing + next); indices.push_back(baseRing + i);
+		}
+		return fe::Mesh<>(std::move(vertices), std::move(indices));
+	}
+
+	fe::Mesh<> MakeArrowMesh() const
+	{
+		std::vector<fe::Vertex> vertices;
+		std::vector<unsigned int> indices;
+		const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+		const float tailZ = -arrowLength_ * 0.5f;
+		const float headLength = std::min(0.10f, arrowLength_ * 0.30f);
+		const float shaftLength = arrowLength_ - headLength;
+		AppendTransformedMesh(vertices, indices, fe::Primitives::GenerateCube(1.0f),
+			glm::vec3(0.0f, 0.0f, tailZ + shaftLength * 0.5f), identity,
+			glm::vec3(arrowRadius_ * 2.0f, arrowRadius_ * 2.0f, shaftLength));
+		AppendTransformedMesh(vertices, indices, MakeConeMesh(arrowRadius_ * 1.8f, headLength),
+			glm::vec3(0.0f, 0.0f, tailZ + shaftLength), identity, glm::vec3(1.0f));
+
+		// Two thin fins make the tail readable without adding another object.
+		const float finLength = arrowLength_ * 0.18f;
+		const float finZ = tailZ + finLength * 0.65f;
+		AppendTransformedMesh(vertices, indices, fe::Primitives::GenerateCube(1.0f),
+			glm::vec3(0.0f, 0.0f, finZ), identity,
+			glm::vec3(0.003f, arrowRadius_ * 3.0f, finLength));
+		AppendTransformedMesh(vertices, indices, fe::Primitives::GenerateCube(1.0f),
+			glm::vec3(0.0f, 0.0f, finZ), glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f)),
+			glm::vec3(0.003f, arrowRadius_ * 3.0f, finLength));
+		return fe::Mesh<>(std::move(vertices), std::move(indices));
+	}
+
+	fe::Mesh<> MakeOctagonalTargetMesh() const
+	{
+		constexpr int sides = 8;
+		constexpr float pi = 3.14159265359f;
+		const float halfThickness = targetThickness_ * 0.5f;
+		std::vector<fe::Vertex> vertices;
+		std::vector<unsigned int> indices;
+		auto addCapRing = [&](float z, float normalZ) {
+			const unsigned int start = static_cast<unsigned int>(vertices.size());
+			for (int i = 0; i < sides; ++i)
+			{
+				const float angle = 2.0f * pi * (static_cast<float>(i) + 0.5f) / sides;
+				const float x = targetRadius_ * std::cos(angle);
+				const float y = targetRadius_ * std::sin(angle);
+				vertices.emplace_back(x, y, z, 0.0f, 0.0f, normalZ,
+					0.5f + 0.5f * x / targetRadius_, 0.5f + 0.5f * y / targetRadius_);
+			}
+			return start;
+		};
+		const unsigned int frontCap = addCapRing(halfThickness, 1.0f);
+		const unsigned int backCap = addCapRing(-halfThickness, -1.0f);
+		const unsigned int frontCenter = static_cast<unsigned int>(vertices.size());
+		vertices.emplace_back(0.0f, 0.0f, halfThickness, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f);
+		const unsigned int backCenter = static_cast<unsigned int>(vertices.size());
+		vertices.emplace_back(0.0f, 0.0f, -halfThickness, 0.0f, 0.0f, -1.0f, 0.5f, 0.5f);
+		auto addSideRing = [&](float z) {
+			const unsigned int start = static_cast<unsigned int>(vertices.size());
+			for (int i = 0; i < sides; ++i)
+			{
+				const float angle = 2.0f * pi * (static_cast<float>(i) + 0.5f) / sides;
+				const float c = std::cos(angle);
+				const float s = std::sin(angle);
+				vertices.emplace_back(targetRadius_ * c, targetRadius_ * s, z,
+					c, s, 0.0f, static_cast<float>(i) / sides, z > 0.0f ? 1.0f : 0.0f);
+			}
+			return start;
+		};
+		const unsigned int frontSide = addSideRing(halfThickness);
+		const unsigned int backSide = addSideRing(-halfThickness);
+		for (int i = 0; i < sides; ++i)
+		{
+			const int next = (i + 1) % sides;
+			indices.push_back(frontCenter); indices.push_back(frontCap + i); indices.push_back(frontCap + next);
+			indices.push_back(backCenter); indices.push_back(backCap + next); indices.push_back(backCap + i);
+			indices.push_back(backSide + i); indices.push_back(backSide + next); indices.push_back(frontSide + next);
+			indices.push_back(backSide + i); indices.push_back(frontSide + next); indices.push_back(frontSide + i);
+		}
+		return fe::Mesh<>(std::move(vertices), std::move(indices));
+	}
+
+	fe::Object* AddChildCube(fe::Object& parent, const char* name, glm::vec3 color)
+	{
+		auto child = std::make_unique<fe::Object>(fe::Primitives::GenerateCube(1.0f));
+		child->name = name;
+		child->color = color;
+		child->isStatic = true;
+		if (!child->meshes.empty())
+			child->meshes[0]->SetColor(glm::vec4(color, 1.0f));
+		fe::Object* result = child.get();
+		parent.AddChild(std::move(child));
+		return result;
+	}
+
+	static void SetSegment(fe::Object* object, const glm::vec3& a, const glm::vec3& b, float thickness)
+	{
+		if (!object)
+			return;
+		const glm::vec3 direction = b - a;
+		const float length = glm::length(direction);
+		if (length < 1e-6f)
+		{
+			object->visible = false;
+			return;
+		}
+		object->visible = true;
+		object->SetPosition((a + b) * 0.5f);
+		object->SetOrientation(RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), direction / length));
+		object->SetScale(glm::vec3(thickness, thickness, length));
+	}
+
 	void CreateBow()
 	{
-		// Simple bow body attached to the left hand (vertical rectangle).
-		bowRod_ = AddCube("BowBody", {0.45f, 0.28f, 0.14f}, 1.0f, playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
-		bowRod_->state.scale = glm::vec3(0.025f, 0.32f, 0.06f);
+		// The root owns the bow parts; local +Z is the shooting direction.
+		bowRod_ = std::make_shared<fe::Object>();
+		bowRod_->name = "Bow";
+		bowRod_->isStatic = true;
 		bowRod_->visible = false;
+		scene->AddObject(bowRod_);
+		bowGrip_ = AddChildCube(*bowRod_, "BowGrip", {0.45f, 0.28f, 0.14f});
+		for (auto& part : bowLimbParts_)
+			part = AddChildCube(*bowRod_, "BowLimb", {0.45f, 0.28f, 0.14f});
+		for (auto& part : bowStringParts_)
+			part = AddChildCube(*bowRod_, "BowString", {0.82f, 0.78f, 0.62f});
 
-		// A ready arrow that sits in the left hand and slides back when pulled.
-		bowArrow_ = AddCube("BowArrow", {0.90f, 0.88f, 0.72f}, 1.0f, playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
-		bowArrow_->state.scale = ArrowVisualScale();
+		bowArrow_ = AddMeshObject("BowArrow", MakeArrowMesh(),
+			{0.90f, 0.88f, 0.72f}, playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
 		bowArrow_->visible = false;
 	}
 	
@@ -442,7 +628,7 @@ public:
 	}
 
 	static bool SegmentIntersectsAABB(const glm::vec3 &p0, const glm::vec3 &p1,
-		const glm::vec3 &bmin, const glm::vec3 &bmax, float &hitT)
+		const glm::vec3 &bmin, const glm::vec3 &bmax)
 	{
 		const glm::vec3 d = p1 - p0;
 		float tmin = 0.0f;
@@ -468,7 +654,6 @@ public:
 					return false;
 			}
 		}
-		hitT = tmin;
 		return true;
 	}
 
@@ -702,6 +887,8 @@ public:
 			bowGrabPullOffset_ = 0.0f;
 			bowHapticTimer_ = 0.0f;
 			bowRightGripWasDown_ = rightGripNow;
+			if (bowArrow_)
+				bowArrow_->visible = false;
 			return;
 		}
 
@@ -718,9 +905,11 @@ public:
 		// Bow/arrow are attached to the left hand position, but oriented like the pointer.
 		// Local +Z becomes pointer-forward; local +Y stays up.
 		const glm::quat pointerOrient = bowAimRot * glm::angleAxis(glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-		const glm::vec3 tip = leftPos + upDir * (-0.02f);
-		const glm::vec3 arrowRestPos = tip + forwardDir * (arrowLength_ * 0.5f);
-		const glm::vec3 nockRest = arrowRestPos; // grab/pull reference (arrow rest)
+		const glm::vec3 bowCenter = leftPos + upDir * (-0.02f);
+		const glm::vec3 tip = bowCenter;
+		constexpr float bowCurve = 0.045f;
+		const glm::vec3 nockRest = bowCenter + forwardDir * bowCurve;
+		const glm::vec3 arrowRestPos = nockRest + forwardDir * (arrowLength_ * 0.5f);
 
 		// Distance from right hand to the arrow segment (makes grabbing forgiving).
 		const auto distToSegment = [&](const glm::vec3 &p) {
@@ -836,26 +1025,206 @@ public:
 
 		bowRightGripWasDown_ = rightGripNow;
 
-		// Bow body: simple vertical rectangle attached to left hand, oriented in pointer/aim space.
-		bowRod_->SetPosition(tip);
+		// Pose the bow in its local frame. The string is two segments meeting at
+		// the pulled nock, so it bends instead of remaining a rigid rectangle.
+		bowRod_->SetPosition(bowCenter);
 		bowRod_->SetOrientation(pointerOrient);
-		bowRod_->SetScale(glm::vec3(0.025f, 0.32f, 0.06f)); // width (X), height (Y/up), thickness (Z/forward)
+		bowRod_->SetScale(glm::vec3(1.0f));
 		bowRod_->visible = leftActive;
+		if (bowGrip_)
+			bowGrip_->SetScale(glm::vec3(0.035f, 0.12f, 0.045f));
 
-		// Always-ready arrow: sits in the hand and slides back with pull.
+		const float halfLength = bowRodLength_ * 0.5f;
+		const glm::vec3 gripLocal(0.0f, 0.0f, 0.0f);
+		const glm::vec3 upperMiddle(0.0f, halfLength * 0.5f, bowCurve * 0.25f);
+		const glm::vec3 upperTip(0.0f, halfLength, bowCurve);
+		const glm::vec3 lowerMiddle(0.0f, -halfLength * 0.5f, bowCurve * 0.25f);
+		const glm::vec3 lowerTip(0.0f, -halfLength, bowCurve);
+		const glm::vec3 nockLocal(0.0f, 0.0f, bowCurve - bowPull_);
+		SetSegment(bowLimbParts_[0], gripLocal, upperMiddle, 0.022f);
+		SetSegment(bowLimbParts_[1], upperMiddle, upperTip, 0.022f);
+		SetSegment(bowLimbParts_[2], gripLocal, lowerMiddle, 0.022f);
+		SetSegment(bowLimbParts_[3], lowerMiddle, lowerTip, 0.022f);
+		SetSegment(bowStringParts_[0], upperTip, nockLocal, 0.006f);
+		SetSegment(bowStringParts_[1], lowerTip, nockLocal, 0.006f);
+
+		// Always-ready arrow: its tail is at the nock and its tip points forward.
 		const glm::vec3 arrowPos = arrowRestPos + backDir * bowPull_;
 		if (bowArrow_)
 		{
 			bowArrow_->SetPosition(arrowPos);
-			bowArrow_->SetOrientation(RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), forwardDir));
-			bowArrow_->SetScale(ArrowVisualScale());
+			bowArrow_->SetOrientation(pointerOrient);
+			bowArrow_->SetScale(glm::vec3(1.0f));
 			bowArrow_->visible = leftActive;
 		}
 	}
 
-	glm::vec3 ArrowVisualScale() const
+	static glm::quat IntegrateOrientation(const glm::quat& orientation,
+		const glm::vec3& angularVelocity, float dt)
 	{
-		return glm::vec3(arrowRadius_, arrowRadius_, arrowLength_);
+		const float speed = glm::length(angularVelocity);
+		if (speed < 1e-5f || dt <= 0.0f)
+			return orientation;
+		return glm::normalize(glm::angleAxis(speed * dt, angularVelocity / speed) * orientation);
+	}
+
+	static void SetObjectAlpha(fe::Object& object, float alpha)
+	{
+		alpha = glm::clamp(alpha, 0.0f, 1.0f);
+		object.visible = alpha > 0.0f;
+		for (auto& mesh : object.meshes)
+		{
+			const glm::vec4 color = mesh->GetColor();
+			mesh->SetColor(glm::vec4(color.r, color.g, color.b, alpha));
+			mesh->SetHasTransparency(alpha < 0.999f);
+		}
+		for (auto& child : object.children)
+			SetObjectAlpha(*child, alpha);
+	}
+
+	void BeginFade(bool& fading, float& remaining)
+	{
+		if (!fading)
+		{
+			fading = true;
+			remaining = fadeDuration_;
+		}
+	}
+
+	float AdvanceFade(bool fading, float& remaining, float dt) const
+	{
+		if (!fading)
+			return 1.0f;
+		remaining = std::max(0.0f, remaining - dt);
+		return fadeDuration_ > 0.0f ? remaining / fadeDuration_ : 0.0f;
+	}
+
+	static bool SegmentTriangleHit(const glm::vec3& p0, const glm::vec3& p1,
+		const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, float& hitT)
+	{
+		const glm::vec3 direction = p1 - p0;
+		const glm::vec3 edge1 = b - a;
+		const glm::vec3 edge2 = c - a;
+		const glm::vec3 pvec = glm::cross(direction, edge2);
+		const float determinant = glm::dot(edge1, pvec);
+		if (std::abs(determinant) < 1e-7f)
+			return false;
+		const float inverseDeterminant = 1.0f / determinant;
+		const glm::vec3 tvec = p0 - a;
+		const float u = glm::dot(tvec, pvec) * inverseDeterminant;
+		if (u < 0.0f || u > 1.0f)
+			return false;
+		const glm::vec3 qvec = glm::cross(tvec, edge1);
+		const float v = glm::dot(direction, qvec) * inverseDeterminant;
+		if (v < 0.0f || u + v > 1.0f)
+			return false;
+		const float t = glm::dot(edge2, qvec) * inverseDeterminant;
+		if (t < 0.0f || t > 1.0f)
+			return false;
+		hitT = t;
+		return true;
+	}
+
+	static bool PointInsideTarget(const glm::vec3& point, float radius, float halfThickness)
+	{
+		constexpr float pi = 3.14159265359f;
+		const float apothem = radius * std::cos(pi / 8.0f);
+		const float diagonal = apothem * std::sqrt(2.0f);
+		constexpr float epsilon = 1e-4f;
+		return std::abs(point.x) <= apothem + epsilon
+			&& std::abs(point.y) <= apothem + epsilon
+			&& std::abs(point.x + point.y) <= diagonal + epsilon
+			&& std::abs(point.x - point.y) <= diagonal + epsilon
+			&& std::abs(point.z) <= halfThickness + epsilon;
+	}
+
+	bool SweepArrowTarget(const ArrowShot& arrow, const TargetState& target,
+		float& hitT, glm::vec3& hitLocal) const
+	{
+		if (!arrow.object || !target.object || target.object->meshes.empty())
+			return false;
+
+		const glm::vec3 localTip(0.0f, 0.0f, arrowLength_ * 0.5f);
+		const glm::vec3 previousTip = arrow.prevPos + arrow.prevOrientation * localTip;
+		const glm::vec3 currentTip = arrow.object->state.position + arrow.object->state.orientation * localTip;
+		const glm::quat inversePrevious = glm::inverse(target.prevOrientation);
+		const glm::quat inverseCurrent = glm::inverse(target.object->state.orientation);
+		const glm::vec3 p0 = inversePrevious * (previousTip - target.prevPos);
+		const glm::vec3 p1 = inverseCurrent * (currentTip - target.object->state.position);
+		const float broadXY = targetRadius_ + arrowRadius_;
+		const float broadZ = targetThickness_ * 0.5f + arrowRadius_;
+		if (!SegmentIntersectsAABB(p0, p1,
+			glm::vec3(-broadXY, -broadXY, -broadZ), glm::vec3(broadXY, broadXY, broadZ)))
+			return false;
+
+		std::vector<glm::vec3> vertices;
+		target.object->meshes[0]->GetPositions(vertices);
+		const auto& indices = target.object->meshes[0]->GetIndices();
+		float bestT = 1.1f;
+		bool found = false;
+		for (size_t i = 0; i + 2 < indices.size(); i += 3)
+		{
+			float candidateT = 0.0f;
+			if (SegmentTriangleHit(p0, p1, vertices[indices[i]], vertices[indices[i + 1]],
+				vertices[indices[i + 2]], candidateT) && candidateT < bestT)
+			{
+				bestT = candidateT;
+				found = true;
+			}
+		}
+		if (!found)
+		{
+			if (!PointInsideTarget(p1, targetRadius_, targetThickness_ * 0.5f))
+				return false;
+			bestT = 1.0f;
+		}
+		hitT = bestT;
+		hitLocal = p0 + (p1 - p0) * bestT;
+		return true;
+	}
+
+	void AttachArrow(ArrowShot& arrow, TargetState& target, const glm::vec3& hitLocal)
+	{
+		if (!arrow.object || !target.object)
+			return;
+		const glm::vec3 targetPosition = target.object->state.position;
+		const glm::quat targetOrientation = target.object->state.orientation;
+		const glm::vec3 hitWorld = targetPosition + targetOrientation * hitLocal;
+		const glm::quat arrowOrientation = arrow.object->state.orientation;
+		const glm::vec3 arrowCenter = hitWorld - arrowOrientation * glm::vec3(0.0f, 0.0f, arrowLength_ * 0.5f);
+		const glm::vec3 incomingVelocity = arrow.velocity;
+
+		if (!target.fading)
+		{
+			target.fading = true;
+			target.falling = true;
+			target.fadeRemaining = fadeDuration_;
+			target.alpha = 1.0f;
+		}
+		target.velocity += incomingVelocity * (arrowMass_ / targetMass_) * momentumTransfer_;
+		const glm::vec3 offset = hitWorld - targetPosition;
+		target.angularVelocity += glm::cross(offset, incomingVelocity)
+			* (arrowMass_ / targetMass_) * 0.5f;
+		const float spin = glm::length(target.angularVelocity);
+		if (spin > 8.0f)
+			target.angularVelocity = target.angularVelocity / spin * 8.0f;
+
+		arrow.stuck = true;
+		arrow.targetId = target.id;
+		arrow.velocity = glm::vec3(0.0f);
+		arrow.attachmentLocalPos = glm::inverse(targetOrientation) * (arrowCenter - targetPosition);
+		arrow.attachmentLocalOrientation = glm::inverse(targetOrientation) * arrowOrientation;
+		arrow.object->SetPosition(arrowCenter);
+		arrow.object->SetOrientation(arrowOrientation);
+		arrow.prevPos = arrowCenter;
+		arrow.prevOrientation = arrowOrientation;
+		arrow.fading = true;
+		arrow.fadeRemaining = target.fadeRemaining;
+		arrow.alpha = fadeDuration_ > 0.0f ? arrow.fadeRemaining / fadeDuration_ : 0.0f;
+		SetObjectAlpha(*arrow.object, arrow.alpha);
+		SetObjectAlpha(*target.object, target.alpha);
+		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.4f, 0.04f);
+		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.2f, 0.03f);
 	}
 
 	void FireDesktopArrow()
@@ -869,211 +1238,215 @@ public:
 	void FireArrow(const glm::vec3 &spawnPos, const glm::vec3 &dir, float pullRatio)
 	{
 		pullRatio = std::clamp(pullRatio, 0.0f, 1.0f);
-		if (pullRatio <= 0.01f)
+		if (pullRatio <= 0.01f || glm::length(dir) < 1e-6f)
 			return;
 
 		const glm::vec3 aimDir = glm::normalize(dir);
-		auto arrow = std::make_shared<fe::Object>(fe::Primitives::GenerateCube(1.0f));
-		arrow->name = "Arrow";
-		arrow->color = glm::vec3(0.90f, 0.88f, 0.72f); // match ready-arrow color
+		auto arrow = AddMeshObject("Arrow", MakeArrowMesh(),
+			{0.90f, 0.88f, 0.72f}, spawnPos);
 		arrow->isStatic = false;
-		arrow->SetScale(ArrowVisualScale());
-		arrow->SetPosition(spawnPos);
+		arrow->SetScale(glm::vec3(1.0f));
 		arrow->SetOrientation(RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), aimDir));
 
-		if (auto *physics = GetPhysicsFactory())
-		{
-			auto body = physics->CreateSphereObject(arrowRadius_, true);
-			if (body)
-			{
-				body->SetPosition(spawnPos);
-				body->SetRotation(arrow->state.orientation);
-				// Shot strength
-				const float speed = (10.0f + 55.0f * pullRatio * pullRatio);
-				body->SetLinearVelocity(aimDir * speed);
-				body->SetAngularVelocity(glm::vec3(0.0f));
-				arrow->SetPhysicsObject(std::move(body));
-			}
-		}
-
-		scene->AddObject(arrow);
-		arrow->SetScale(ArrowVisualScale());
-		arrows_.push_back({arrow, spawnPos, arrowLifeSeconds_});
+		ArrowShot shot;
+		shot.object = arrow;
+		shot.prevPos = spawnPos;
+		shot.prevOrientation = arrow->state.orientation;
+		const float speed = 10.0f + (arrowMaxSpeed_ - 10.0f) * pullRatio * pullRatio;
+		shot.velocity = aimDir * speed;
+		shot.life = arrowLifeSeconds_;
+		arrows_.push_back(std::move(shot));
 		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.15f + 0.75f * pullRatio, 0.06f);
 		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.10f + 0.35f * pullRatio, 0.05f);
 	}
 
 	void SpawnTarget()
 	{
-		static int targetId = 0;
-		auto target = std::make_shared<fe::Object>(fe::Primitives::GenerateCube(0.35f));
-		target->name = "Target" + std::to_string(++targetId);
-		target->color = glm::vec3(0.95f, 0.25f, 0.2f);
-		target->isStatic = true;
-
+		const size_t targetId = nextTargetId_++;
+		const std::string targetName = "Target" + std::to_string(targetId);
 		const glm::vec3 center = player ? (player->state.position + glm::vec3(0.0f, 1.4f, -6.0f)) : glm::vec3(0.0f, 1.5f, -6.0f);
 		const float lane = ((static_cast<int>(targetId) % 5) - 2) * 0.8f;
 		const float y = ((static_cast<int>(targetId) % 3) - 1) * 0.5f;
 		const bool fromLeft = (targetId % 2) == 0;
 		const glm::vec3 pos = center + glm::vec3(fromLeft ? -6.0f : 6.0f, y, lane * 0.2f);
-		const glm::vec3 vel = glm::vec3(fromLeft ? 1.8f : -1.8f, 0.0f, 0.0f);
-		target->SetPosition(pos);
-		scene->AddObject(target);
-		targets_.push_back({target, vel, 12.0f});
+		auto target = AddMeshObject(targetName.c_str(), MakeOctagonalTargetMesh(),
+			{0.95f, 0.25f, 0.2f}, pos);
+
+		TargetState state;
+		state.object = target;
+		state.id = targetId;
+		state.prevPos = pos;
+		state.prevOrientation = target->state.orientation;
+		state.velocity = glm::vec3(fromLeft ? 1.8f : -1.8f, 0.0f, 0.0f);
+		state.life = targetLifeSeconds_;
+		targets_.push_back(std::move(state));
 	}
 
 	void UpdateProjectilesAndTargets(float dt)
 	{
+		dt = std::max(0.0f, dt);
 		targetSpawnTimer_ -= dt;
 		if (targetSpawnTimer_ <= 0.0f)
 		{
 			SpawnTarget();
 			targetSpawnTimer_ = 1.2f;
 		}
+		const glm::vec3 gravity(0.0f, -gravityStrength_, 0.0f);
 
-		for (auto &t : targets_)
+		// Save the previous target transform for swept collision tests, then
+		// integrate target motion and any fade that is already underway.
+		for (auto& target : targets_)
 		{
-			if (!t.object) continue;
-			if (!t.hit)
+			if (!target.object)
+				continue;
+			target.prevPos = target.object->state.position;
+			target.prevOrientation = target.object->state.orientation;
+			if (!target.fading)
 			{
-				t.object->SetPosition(t.object->state.position + t.velocity * dt);
-				t.life -= dt;
+				target.life -= dt;
+				if (target.life <= 0.0f)
+				{
+					target.fading = true;
+					target.falling = true;
+					target.fadeRemaining = fadeDuration_;
+				}
 			}
-			else if (!t.object->physicsObject)
+			if (target.fading)
 			{
-				// No physics engine: fall back to simple gravity.
-				t.velocity.y -= 20.0f * dt;
-				t.object->SetPosition(t.object->state.position + t.velocity * dt);
+				target.falling = true;
+				target.velocity += gravity * dt;
+				target.fadeRemaining = std::max(0.0f, target.fadeRemaining - dt);
+				target.alpha = fadeDuration_ > 0.0f ? target.fadeRemaining / fadeDuration_ : 0.0f;
 			}
+			target.object->SetPosition(target.prevPos + target.velocity * dt);
+			target.object->SetOrientation(IntegrateOrientation(
+				target.prevOrientation, target.angularVelocity, dt));
+			SetObjectAlpha(*target.object, target.alpha);
 		}
 
-		// Arrow-vs-target collision: sweep the arrow center segment against the
-		// expanded target box. This prevents fast arrows tunneling through cubes.
-		for (auto &a : arrows_)
+		// Fly unattached arrows, or keep attached arrows in the target's local frame.
+		for (auto& arrow : arrows_)
 		{
-			if (!a.object) continue;
-			a.life -= dt;
-			const glm::vec3 curr = a.object->physicsObject ? a.object->physicsObject->GetPosition() : a.object->state.position;
-			const glm::vec3 prev = a.prevPos;
-			a.object->SetPosition(curr);
-
-			if (a.life <= 0.0f) {
-				a.prevPos = curr;
+			if (!arrow.object)
+				continue;
+			if (arrow.stuck)
+			{
+				TargetState* target = nullptr;
+				for (auto& candidate : targets_)
+				{
+					if (candidate.object && candidate.id == arrow.targetId)
+					{
+						target = &candidate;
+						break;
+					}
+				}
+				if (!target || (target->fading && target->fadeRemaining <= 0.0f))
+				{
+					arrow.stuck = false;
+					arrow.targetId = 0;
+					arrow.fading = true;
+					arrow.fadeRemaining = 0.0f;
+					arrow.alpha = 0.0f;
+					SetObjectAlpha(*arrow.object, 0.0f);
+					continue;
+				}
+				arrow.object->SetPosition(target->object->state.position
+					+ target->object->state.orientation * arrow.attachmentLocalPos);
+				arrow.object->SetOrientation(target->object->state.orientation
+					* arrow.attachmentLocalOrientation);
+				arrow.alpha = AdvanceFade(true, arrow.fadeRemaining, dt);
+				arrow.prevPos = arrow.object->state.position;
+				arrow.prevOrientation = arrow.object->state.orientation;
+				SetObjectAlpha(*arrow.object, arrow.alpha);
 				continue;
 			}
 
-			const glm::quat arrowOrientation = a.object->state.orientation;
-			const glm::vec3 aimDir = glm::normalize(arrowOrientation * glm::vec3(0.0f, 0.0f, 1.0f));
-			const glm::vec3 arrowVel = a.object->physicsObject ? a.object->physicsObject->GetLinearVelocity() : glm::vec3(0.0f);
-
-			for (auto &t : targets_)
+			arrow.prevPos = arrow.object->state.position;
+			arrow.prevOrientation = arrow.object->state.orientation;
+			if (!arrow.fading)
 			{
-				if (!t.object || t.life <= 0.0f) continue;
-				const glm::vec3 center = t.object->state.position;
-				// Target cube is 0.35 units wide; expand by arrow radius + small slop.
-				const float half = 0.175f * std::max(0.1f, t.object->state.scale.x) + arrowRadius_ + 0.02f;
-				const glm::vec3 bmin = center - glm::vec3(half);
-				const glm::vec3 bmax = center + glm::vec3(half);
-				const glm::vec3 clamped = glm::clamp(curr, bmin, bmax);
-				const bool inside = (glm::length(curr - clamped) <= 0.0001f);
-				float hitT = 0.0f;
-				const bool sweptHit = SegmentIntersectsAABB(prev, curr, bmin, bmax, hitT);
-				if (inside || sweptHit)
-				{
-					if (inside) hitT = 1.0f;
-					const glm::vec3 hitPoint = prev + (curr - prev) * hitT;
-					// Embed the arrow tip a little into the target surface.
-					const glm::vec3 stuckWorldPos = hitPoint - aimDir * (arrowLength_ * 0.5f - 0.12f);
-
-					// Attach the stuck arrow as a child of the target so it falls with it.
-					auto stuck = std::make_unique<fe::Object>(fe::Primitives::GenerateCube(1.0f));
-					stuck->name = "StuckArrow";
-					stuck->color = a.object->color;
-					stuck->isStatic = true;
-					stuck->SetScale(ArrowVisualScale());
-					const glm::quat targetRot = t.object->state.orientation;
-					const glm::quat localRot = glm::inverse(targetRot) * arrowOrientation;
-					const float targetScale = std::max(0.1f, t.object->state.scale.x);
-					const glm::vec3 localPos = (glm::inverse(targetRot) * (stuckWorldPos - center)) / targetScale;
-					stuck->SetPosition(localPos);
-					stuck->SetOrientation(localRot);
-					t.object->AddChild(std::move(stuck));
-
-					// Remove the flying arrow. Its physics body is destroyed with it.
-					scene->RemoveObject(a.object);
-					a.object.reset();
-					a.life = 0.0f;
-
-					if (!t.hit)
-					{
-						t.hit = true;
-						if (auto *physics = GetPhysicsFactory())
-						{
-							auto body = physics->CreateObject(glm::vec3(0.35f) * targetScale, true, true);
-							if (body)
-							{
-								body->SetPosition(center);
-								body->SetRotation(t.object->state.orientation);
-								const float arrowSpeed = glm::length(arrowVel);
-								body->SetLinearVelocity(t.velocity + aimDir * (arrowSpeed * 0.12f));
-								const glm::vec3 offset = hitPoint - center;
-								body->SetAngularVelocity(glm::cross(offset, aimDir) * (2.0f + arrowSpeed * 0.05f));
-								t.object->SetPhysicsObject(std::move(body));
-							}
-						}
-						else
-						{
-							t.velocity += aimDir * (glm::length(arrowVel) * 0.12f);
-						}
-						// Physics engine present: gravity makes the hit target fall.
-						t.object->isStatic = false;
-					}
-					GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.4f, 0.04f);
-					GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.2f, 0.03f);
-					break;
-				}
+				arrow.life -= dt;
+				if (arrow.life <= 0.0f)
+					BeginFade(arrow.fading, arrow.fadeRemaining);
 			}
-			a.prevPos = curr;
+			arrow.velocity += gravity * dt;
+			arrow.object->SetPosition(arrow.prevPos + arrow.velocity * dt);
+			if (arrow.fading)
+				arrow.alpha = AdvanceFade(true, arrow.fadeRemaining, dt);
+			SetObjectAlpha(*arrow.object, arrow.alpha);
 		}
 
-		auto cleanArrows = [&](auto &arr) {
-			for (size_t i = 0; i < arr.size(); )
-			{
-				bool dead = !arr[i].object || arr[i].life <= 0.0f;
-				if (!dead)
-				{
-					const glm::vec3 p = arr[i].object->state.position;
-					const glm::vec3 c = player ? player->state.position : glm::vec3(0.0f);
-					if (glm::length(p - c) > 60.0f) dead = true;
-				}
-				if (dead)
-				{
-					if (arr[i].object) scene->RemoveObject(arr[i].object);
-					arr.erase(arr.begin() + static_cast<long long>(i));
-				}
-				else ++i;
-			}
-		};
-		cleanArrows(arrows_);
-
-		for (size_t i = 0; i < targets_.size(); )
+		// Test the arrow tip against the target mesh. The nearest hit wins when
+		// several targets overlap during the same frame.
+		for (auto& arrow : arrows_)
 		{
-			bool dead = !targets_[i].object;
+			if (!arrow.object || arrow.stuck || (arrow.fading && arrow.fadeRemaining <= 0.0f))
+				continue;
+			TargetState* bestTarget = nullptr;
+			float bestT = 1.1f;
+			glm::vec3 bestLocal(0.0f);
+			for (auto& target : targets_)
+			{
+				if (!target.object || (target.fading && target.fadeRemaining <= 0.0f))
+					continue;
+				float hitT = 0.0f;
+				glm::vec3 hitLocal(0.0f);
+				if (SweepArrowTarget(arrow, target, hitT, hitLocal) && hitT < bestT)
+				{
+					bestT = hitT;
+					bestTarget = &target;
+					bestLocal = hitLocal;
+				}
+			}
+			if (bestTarget)
+				AttachArrow(arrow, *bestTarget, bestLocal);
+		}
+
+		// Fully faded objects are removed only after their fade has completed.
+		for (size_t i = 0; i < arrows_.size(); )
+		{
+			bool dead = !arrows_[i].object
+				|| (arrows_[i].fading && arrows_[i].fadeRemaining <= 0.0f);
 			if (!dead)
 			{
-				const glm::vec3 p = targets_[i].object->state.position;
-				const glm::vec3 c = player ? player->state.position : glm::vec3(0.0f);
-				if (targets_[i].hit)
-					dead = p.y < -8.0f || glm::length(p - c) > 40.0f;
-				else
-					dead = targets_[i].life <= 0.0f || std::abs(p.x - c.x) > 10.0f || p.y < -5.0f;
+				const glm::vec3 center = player ? player->state.position : glm::vec3(0.0f);
+				if (glm::length(arrows_[i].object->state.position - center) > 60.0f)
+					BeginFade(arrows_[i].fading, arrows_[i].fadeRemaining);
 			}
 			if (dead)
 			{
-				if (targets_[i].object) scene->RemoveObject(targets_[i].object);
+				if (arrows_[i].object)
+					scene->RemoveObject(arrows_[i].object);
+				arrows_.erase(arrows_.begin() + static_cast<long long>(i));
+			}
+			else
+				++i;
+		}
+
+		for (size_t i = 0; i < targets_.size(); )
+		{
+			bool dead = !targets_[i].object
+				|| (targets_[i].fading && targets_[i].fadeRemaining <= 0.0f);
+			if (!dead)
+			{
+				const glm::vec3 center = player ? player->state.position : glm::vec3(0.0f);
+				const glm::vec3 p = targets_[i].object->state.position;
+				if (std::abs(p.x - center.x) > 10.0f || p.y < -5.0f)
+				{
+					targets_[i].fading = true;
+					targets_[i].falling = true;
+					if (targets_[i].fadeRemaining <= 0.0f)
+						targets_[i].fadeRemaining = fadeDuration_;
+				}
+			}
+			if (dead)
+			{
+				if (targets_[i].object)
+					scene->RemoveObject(targets_[i].object);
 				targets_.erase(targets_.begin() + static_cast<long long>(i));
 			}
-			else ++i;
+			else
+				++i;
 		}
 	}
 
@@ -1487,9 +1860,12 @@ private:
 	glm::quat grabRotation_{1.0f, 0.0f, 0.0f, 0.0f};
 	bool grabWasStatic_ = false;
 
-	// Simple bow/arrow prototype
+	// Bow and arrow rig
 	std::shared_ptr<fe::Object> bowRod_;
 	std::shared_ptr<fe::Object> bowArrow_;
+	fe::Object* bowGrip_ = nullptr;
+	std::array<fe::Object*, 4> bowLimbParts_{};
+	std::array<fe::Object*, 2> bowStringParts_{};
 	bool bowGrabbed_ = false;
 	bool bowRightGripWasDown_ = false;
 	float bowPull_ = 0.0f;
@@ -1501,21 +1877,46 @@ private:
 	float bowHapticTimer_ = 0.0f;
 	float arrowRadius_ = 0.025f;
 	float arrowLength_ = 0.35f;
-	float arrowMaxSpeed_ = 40.0f;
+	float arrowMaxSpeed_ = 65.0f;
 	float arrowLifeSeconds_ = 8.0f;
+	float targetLifeSeconds_ = 12.0f;
+	float fadeDuration_ = 1.5f;
+	float gravityStrength_ = 20.0f;
+	float arrowMass_ = 0.15f;
+	float targetMass_ = 1.0f;
+	float momentumTransfer_ = 0.85f;
+	float targetRadius_ = 0.22f;
+	float targetThickness_ = 0.08f;
+	size_t nextTargetId_ = 1;
 
 	struct ArrowShot {
 		std::shared_ptr<fe::Object> object;
 		glm::vec3 prevPos{0.0f};
-		float life = 0.0f;
-	};
-	struct TargetCube {
-		std::shared_ptr<fe::Object> object;
+		glm::quat prevOrientation{1.0f, 0.0f, 0.0f, 0.0f};
 		glm::vec3 velocity{0.0f};
 		float life = 0.0f;
-		bool hit = false;
+		float fadeRemaining = 0.0f;
+		float alpha = 1.0f;
+		bool fading = false;
+		bool stuck = false;
+		size_t targetId = 0;
+		glm::vec3 attachmentLocalPos{0.0f};
+		glm::quat attachmentLocalOrientation{1.0f, 0.0f, 0.0f, 0.0f};
+	};
+	struct TargetState {
+		std::shared_ptr<fe::Object> object;
+		size_t id = 0;
+		glm::vec3 prevPos{0.0f};
+		glm::quat prevOrientation{1.0f, 0.0f, 0.0f, 0.0f};
+		glm::vec3 velocity{0.0f};
+		glm::vec3 angularVelocity{0.0f};
+		float life = 0.0f;
+		float fadeRemaining = 0.0f;
+		float alpha = 1.0f;
+		bool falling = false;
+		bool fading = false;
 	};
 	std::vector<ArrowShot> arrows_;
-	std::vector<TargetCube> targets_;
+	std::vector<TargetState> targets_;
 	float targetSpawnTimer_ = 0.5f;
 };
