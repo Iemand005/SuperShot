@@ -11,6 +11,7 @@ uniform sampler2D ourTexture;
 uniform sampler2DArray ourTextureArray;
 uniform bool useTextureArray;
 uniform vec3 objectColor;
+uniform float objectAlpha;
 uniform int lightCount;
 
 struct PointLight {
@@ -44,5 +45,5 @@ void main()
             * pointLights[i].intensity * attenuation;
     }
 
-    FragColor = vec4(albedo * lighting, texel.a);
+    FragColor = vec4(albedo * lighting, texel.a * objectAlpha);
 }
