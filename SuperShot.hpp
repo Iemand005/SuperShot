@@ -21,6 +21,8 @@
 #include <Primitives.hpp>
 #include <components/TunnelGenerator.hpp>
 #include <xr/OpenXR.hpp>
+#include <audio/Audio.hpp>
+#include <Log.hpp>
 
 #include "ChunkManager.hpp"
 #include "HandModel.hpp"
@@ -69,6 +71,7 @@ public:
 		window->DisableVSync();
 		camera->SetAspect(window->width, window->height);
 		SetupWorld();
+		InitSoundEffects();
 		LoadHandModel();
 		// Grab the mouse for mouselook. Without this relative mouse mode never
 		// engages on the web (pointer lock needs the grab), so mouselook dies.
@@ -826,6 +829,7 @@ public:
 				fe::Log("[SuperShot] Right grip/trigger pressed but left hand/bow not active");
 			if (rightGripReleased)
 				fe::Log("[SuperShot] Right grip/trigger released (left hand/bow not active)");
+			StopBowDrawSound();
 			bowGrabbed_ = false;
 			bowPull_ = 0.0f;
 			bowGrabPullOffset_ = 0.0f;
@@ -887,6 +891,8 @@ public:
 
 		if (bowGrabbed_ && (!rightPoseActive || !rightGripNow))
 		{
+			StopBowDrawSound();
+			audio_.play("bow_release");
 			if (bowPull_ >= bowMinPullToFire_)
 			{
 				fe::Log("[SuperShot] Bow shoot release (pull=" + std::to_string(bowPull_) + ")");
@@ -955,6 +961,10 @@ public:
 			// Pull by moving the right hand toward the player along the rod axis.
 			const float rawPull = glm::dot(rightPos - nockRest, backDir) - bowGrabPullOffset_;
 			bowPull_ = std::clamp(rawPull, 0.0f, bowMaxPull_);
+			if (bowPull_ > 0.0f)
+				StartBowDrawSound();
+			else
+				StopBowDrawSound();
 			bowHapticTimer_ -= dt;
 			if (bowHapticTimer_ <= 0.0f)
 			{
@@ -1154,6 +1164,7 @@ public:
 			target.angularVelocity = target.angularVelocity / spin * 8.0f;
 
 		arrow.stuck = true;
+		audio_.play("arrow_impact");
 		arrow.targetId = target.id;
 		arrow.velocity = glm::vec3(0.0f);
 		arrow.attachmentLocalPos = glm::inverse(targetOrientation) * (arrowCenter - targetPosition);
@@ -1175,6 +1186,9 @@ public:
 	{
 		if (!camera)
 			return;
+		// Desktop firing has no bow-draw gesture; use the release effect for the shot.
+		StopBowDrawSound();
+		audio_.play("bow_release");
 		// Fire from just in front of the camera along the aim direction, full draw.
 		FireArrow(camera->GetPos() + camera->front * 0.5f, camera->front, 1.0f);
 	}
@@ -1709,6 +1723,34 @@ public:
 	}
 
 private:
+	void InitSoundEffects()
+	{
+		const bool drawLoaded = audio_.loadFile("bow_draw", "Sounds/bow_draw.mp3");
+		const bool releaseLoaded = audio_.loadFile("bow_release", "Sounds/bow_release.mp3");
+		const bool impactLoaded = audio_.loadFile("arrow_impact", "Sounds/arrow_impact.mp3");
+		if (!drawLoaded)
+			fe::LogWarning("SuperShot: failed to load Sounds/bow_draw.mp3");
+		if (!releaseLoaded)
+			fe::LogWarning("SuperShot: failed to load Sounds/bow_release.mp3");
+		if (!impactLoaded)
+			fe::LogWarning("SuperShot: failed to load Sounds/arrow_impact.mp3");
+		if (drawLoaded)
+			audio_.setLooping("bow_draw", true);
+	}
+
+	void StartBowDrawSound()
+	{
+		if (bowDrawSoundPlaying_)
+			return;
+		bowDrawSoundPlaying_ = audio_.play("bow_draw");
+	}
+
+	void StopBowDrawSound()
+	{
+		audio_.stop("bow_draw");
+		bowDrawSoundPlaying_ = false;
+	}
+
 	fe::xr::OpenXR::InputState GetWorldInputState() const
 	{
 		const glm::vec3 origin = player ? player->state.position : glm::vec3(0.0f);
@@ -1781,6 +1823,8 @@ private:
 	bool grabWasStatic_ = false;
 
 	// Bow and arrow rig
+	fe::Audio audio_;
+	bool bowDrawSoundPlaying_ = false;
 	std::shared_ptr<fe::Object> bowRod_;
 	std::shared_ptr<fe::Object> bowArrow_;
 	fe::Object* bowGrip_ = nullptr;
