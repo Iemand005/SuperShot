@@ -961,7 +961,7 @@ public:
 				const float pullRatio = bowMaxPull_ > 0.0f ? (bowPull_ / bowMaxPull_) : 0.0f;
 				const float amp = 0.05f + 0.65f * pullRatio;
 				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, amp, 0.03f);
-				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.03f + 0.20f * pullRatio, 0.03f);
+				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.03f + 0.20f * pullRatio, 1);
 				// Faster pulses as pull increases.
 				bowHapticTimer_ = 0.09f - 0.05f * pullRatio;
 			}
@@ -1482,7 +1482,7 @@ public:
 			{SDL_SCANCODE_SPACE, fe::Direction::Up}, {SDL_SCANCODE_LSHIFT, fe::Direction::Down}};
 		for (const auto &move : moves)
 			if (window->IsKeyDown(move.first))
-				player->Move(move.second, camera.get());
+				player->Move(move.second, camera.get());Ha
 	}
 
 	void SyncCameraToPlayer()
