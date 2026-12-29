@@ -1186,6 +1186,9 @@ public:
 	{
 		if (!camera)
 			return;
+		// Desktop firing has no bow-draw gesture; use the release effect for the shot.
+		StopBowDrawSound();
+		audio_.play("bow_release");
 		// Fire from just in front of the camera along the aim direction, full draw.
 		FireArrow(camera->GetPos() + camera->front * 0.5f, camera->front, 1.0f);
 	}
