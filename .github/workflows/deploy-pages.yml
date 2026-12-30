@@ -1,0 +1,97 @@
+name: Build WebAssembly and deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  EMSDK_VERSION: 4.0.9
+  # Pinned so an engine change can't silently break the site. Bump when needed.
+  ENGINE_REF: 48af95091c10f496b54adb8f5b31504d85f5425b
+  WEB_REF: 852627807ac6a366958a8a280bb76813526bd910
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      # The CMake file expects FenixEngine etc. as siblings of the game folder.
+      - name: Check out SuperShot
+        uses: actions/checkout@v7
+        with:
+          path: SuperShot
+
+      - name: Check out FenixEngine
+        uses: actions/checkout@v7
+        with:
+          repository: Iemand005/FenixEngine
+          ref: ${{ env.ENGINE_REF }}
+          path: FenixEngine
+
+      - name: Check out FenixWeb (WebXR library and HTML page)
+        uses: actions/checkout@v7
+        with:
+          repository: Iemand005/FenixWeb
+          ref: ${{ env.WEB_REF }}
+          path: FenixWeb
+
+      - name: Fetch the engine dependencies used by the web build
+        run: >
+          git -C FenixEngine submodule update --init --depth 1
+          external/SDL external/glm external/imgui external/JoltPhysics
+          external/miniaudio external/cgltf
+
+      - name: Recreate the parent workspace files
+        run: |
+          echo 'include("${CMAKE_CURRENT_LIST_DIR}/FenixEngine/cmake/EmscriptenConfig.cmake")' > EmscriptenConfig.cmake
+          # CMakeLists preloads ../Assets, but SuperShot ships its own resources.
+          mkdir Assets
+
+      - name: Set up Emscripten
+        uses: emscripten-core/setup-emsdk@v16
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+
+      - name: Configure
+        run: >
+          emcmake cmake -S SuperShot -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DFE_INCLUDE_WEBXR=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Assemble the site
+        run: |
+          mkdir _site
+          cp build/SuperShot.js build/SuperShot.wasm build/SuperShot.data _site/
+          cp FenixWeb/docs/SuperShot/index.html _site/
+
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
