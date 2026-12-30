@@ -3,6 +3,7 @@ name: Build WebAssembly and deploy to GitHub Pages
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -15,6 +16,10 @@ env:
   # Pinned so an engine change can't silently break the site. Bump when needed.
   ENGINE_REF: 48af95091c10f496b54adb8f5b31504d85f5425b
   WEB_REF: 852627807ac6a366958a8a280bb76813526bd910
+  # Route every compile through ccache.
+  EM_COMPILER_WRAPPER: ccache
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
 
 jobs:
   build:
@@ -56,15 +61,31 @@ jobs:
         uses: emscripten-core/setup-emsdk@v16
         with:
           version: ${{ env.EMSDK_VERSION }}
+          actions-cache-folder: emsdk-cache
+
+      - name: Install ccache
+        run: command -v ccache || (sudo apt-get update && sudo apt-get install -y ccache)
+
+      # A new key per commit saves the updated cache; restore-keys loads the latest one.
+      - name: Restore compiler cache
+        uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-${{ env.EMSDK_VERSION }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-${{ env.EMSDK_VERSION }}-
 
       - name: Configure
         run: >
-          emcmake cmake -S SuperShot -B build
+          emcmake cmake -S SuperShot -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DFE_INCLUDE_WEBXR=ON
+          -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
 
       - name: Build
         run: cmake --build build --parallel
+
+      - name: Show cache hit rate
+        run: ccache -s
 
       - name: Assemble the site
         run: |
