@@ -128,6 +128,7 @@ public:
 
 		CreatePlayer();
 		CreateControllerCubes();
+		CreateShootingRange();
 		// Landing strip / throwing lane removed: the player floats in the
 		// open tunnel instead of standing on a floor.
 		if (tunnelEnabled_)
@@ -569,6 +570,90 @@ public:
 			{0.90f, 0.88f, 0.72f}, playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
 		bowArrow_->visible = false;
 	}
+
+	std::shared_ptr<fe::Object> AddRangeBlock(const char* name, glm::vec3 color,
+		glm::vec3 size, glm::vec3 position)
+	{
+		auto object = AddCube(name, color, 1.0f, position);
+		object->SetScale(size);
+		return object;
+	}
+
+	std::shared_ptr<fe::Object> AddRangeSegment(const char* name, glm::vec3 color,
+		const glm::vec3& a, const glm::vec3& b, float thickness)
+	{
+		auto object = AddCube(name, color, 1.0f, (a + b) * 0.5f);
+		SetSegment(object.get(), a, b, thickness);
+		return object;
+	}
+
+	void CreateRangeBox(const std::string& name, const glm::vec3& center, int outwardSign)
+	{
+		const glm::vec3 wood{0.42f, 0.25f, 0.12f};
+		const glm::vec3 darkWood{0.25f, 0.14f, 0.07f};
+		constexpr float halfX = rangeBoxHalfWidth_;
+		constexpr float halfY = 0.55f;
+		constexpr float halfZ = 0.42f;
+
+		// The inner side and top are open: targets emerge through the inner
+		// side, while their vertical rods pass through the open top.
+		AddRangeBlock((name + "Bottom").c_str(), darkWood,
+			{halfX * 2.0f, 0.12f, halfZ * 2.0f}, center + glm::vec3(0.0f, -halfY, 0.0f));
+		AddRangeBlock((name + "Back").c_str(), wood,
+			{0.12f, halfY * 2.0f, halfZ * 2.0f},
+			center + glm::vec3(outwardSign * halfX, 0.0f, 0.0f));
+		AddRangeBlock((name + "SideA").c_str(), wood,
+			{halfX * 2.0f, halfY * 2.0f, 0.12f}, center + glm::vec3(0.0f, 0.0f, -halfZ));
+		AddRangeBlock((name + "SideB").c_str(), wood,
+			{halfX * 2.0f, halfY * 2.0f, 0.12f}, center + glm::vec3(0.0f, 0.0f, halfZ));
+
+		const float bottom = center.y - halfY;
+		const float supportHeight = bottom - rangeGroundY_;
+		if (supportHeight > 0.01f)
+		{
+			AddRangeBlock((name + "Support").c_str(), darkWood,
+				{0.20f, supportHeight, 0.20f},
+				{center.x, rangeGroundY_ + supportHeight * 0.5f, center.z});
+		}
+		AddRangeSegment((name + "RailSupport").c_str(), darkWood,
+			{center.x + outwardSign * halfX, rangeGroundY_, center.z},
+			{center.x + outwardSign * halfX, center.y + 0.85f, center.z}, 0.09f);
+	}
+
+	void CreateShootingRange()
+	{
+		if (!scene || rangeCreated_)
+			return;
+		rangeCreated_ = true;
+		rangeGroundY_ = playerSpawn.y - 1.0f;
+		rangeCenter_ = playerSpawn + glm::vec3(0.0f, 1.4f, -6.0f);
+
+		// Keep only the boxes and their rail mechanism for now. Decorative
+		// scenery is intentionally omitted while the mechanism is reworked.
+		const glm::vec3 iron{0.16f, 0.18f, 0.20f};
+		for (size_t i = 0; i < rangeLanes_.size(); ++i)
+		{
+			const int laneNumber = static_cast<int>(i);
+			auto& lane = rangeLanes_[i];
+			// Keep B-E in their original positions. Move the original first lane
+			// (lane 4) one spacing beyond E, giving B-C-D-E-A from spawn.
+			const int lanePosition = (laneNumber == 4) ? -1 : laneNumber;
+			lane.z = rangeCenter_.z + (lanePosition - 2) * targetLaneSpacing_;
+			lane.targetY = rangeCenter_.y + ((laneNumber % 3) - 1) * 0.35f;
+			lane.railY = lane.targetY + 0.85f;
+			const float leftX = rangeCenter_.x - rangeBoxCenterOffset_;
+			const float rightX = rangeCenter_.x + rangeBoxCenterOffset_;
+			CreateRangeBox("TargetBoxLeft" + std::to_string(i),
+				{leftX, lane.targetY, lane.z}, -1);
+			CreateRangeBox("TargetBoxRight" + std::to_string(i),
+				{rightX, lane.targetY, lane.z}, 1);
+			// Reach the outer RailSupport posts instead of stopping at box centers.
+			const float railLeftX = leftX - rangeBoxHalfWidth_;
+			const float railRightX = rightX + rangeBoxHalfWidth_;
+			AddRangeSegment(("TargetRail" + std::to_string(i)).c_str(), iron,
+				{railLeftX, lane.railY, lane.z}, {railRightX, lane.railY, lane.z}, 0.065f);
+		}
+	}
 	
 	std::shared_ptr<fe::Object> SpawnBallInBowl(const char *name, glm::vec3 color)
 	{
@@ -986,7 +1071,7 @@ public:
 		bowRod_->SetScale(glm::vec3(1.0f));
 		bowRod_->visible = leftActive;
 		if (bowGrip_)
-			bowGrip_->SetScale(glm::vec3(0.035f, 0.12f, 0.045f));
+			bowGrip_->SetScale(glm::vec3(0.05f, 0.12f, 0.045f));
 
 		const float halfLength = bowRodLength_ * 0.5f;
 		const glm::vec3 gripLocal(0.0f, 0.0f, 0.0f);
@@ -1155,6 +1240,10 @@ public:
 			target.fadeRemaining = fadeDuration_;
 			target.alpha = 1.0f;
 		}
+		// A hit releases the target from its vertical rod. The carriage keeps
+		// travelling, while the target keeps the impulse and falls independently.
+		target.attachedToRod = false;
+		target.object->isStatic = false;
 		target.velocity += incomingVelocity * (arrowMass_ / targetMass_) * momentumTransfer_;
 		const glm::vec3 offset = hitWorld - targetPosition;
 		target.angularVelocity += glm::cross(offset, incomingVelocity)
@@ -1220,24 +1309,105 @@ public:
 
 	void SpawnTarget()
 	{
+		if (!rangeCreated_)
+			CreateShootingRange();
+		if (!rangeCreated_)
+			return;
+
 		const size_t targetId = nextTargetId_++;
+		const size_t laneIndex = targetId % rangeLanes_.size();
+		const auto& lane = rangeLanes_[laneIndex];
 		const std::string targetName = "Target" + std::to_string(targetId);
-		const glm::vec3 center = player ? (player->state.position + glm::vec3(0.0f, 1.4f, -6.0f)) : glm::vec3(0.0f, 1.5f, -6.0f);
-		const float lane = ((static_cast<int>(targetId) % 5) - 2) * 0.8f;
-		const float y = ((static_cast<int>(targetId) % 3) - 1) * 0.5f;
-		const bool fromLeft = (targetId % 2) == 0;
-		const glm::vec3 pos = center + glm::vec3(fromLeft ? -6.0f : 6.0f, y, lane * 0.2f);
+		const bool fromLeft = (laneIndex % 2) == 0;
+		const float direction = fromLeft ? 1.0f : -1.0f;
+		const float entryX = rangeCenter_.x - direction * rangeBoxCenterOffset_;
+		const float exitX = rangeCenter_.x + direction * rangeBoxCenterOffset_;
+		const glm::vec3 pos(entryX, lane.targetY, lane.z);
+		const glm::vec3 railPoint(entryX, lane.railY, lane.z);
 		auto target = AddMeshObject(targetName.c_str(), MakeOctagonalTargetMesh(),
 			{0.95f, 0.25f, 0.2f}, pos);
+		// SetSegment scales a unit cube, so the base mesh must also be unit-sized.
+		auto rod = AddCube("TargetRod", {0.30f, 0.18f, 0.08f}, 1.0f,
+			(pos + railPoint) * 0.5f);
+		auto hanger = AddCube("TargetHanger", {0.16f, 0.18f, 0.20f}, 1.0f, railPoint);
+		hanger->SetScale(glm::vec3(0.24f, 0.12f, 0.24f));
+		SetSegment(rod.get(), railPoint, pos + glm::vec3(0.0f, targetRadius_, 0.0f), 0.05f);
 
 		TargetState state;
 		state.object = target;
 		state.id = targetId;
 		state.prevPos = pos;
 		state.prevOrientation = target->state.orientation;
-		state.velocity = glm::vec3(fromLeft ? 1.8f : -1.8f, 0.0f, 0.0f);
-		state.life = targetLifeSeconds_;
+		state.velocity = glm::vec3(direction * targetRailSpeed_, 0.0f, 0.0f);
+		state.attachedToRod = true;
+
+		RangeCarriage carriage;
+		carriage.rod = rod;
+		carriage.hanger = hanger;
+		carriage.id = targetId;
+		carriage.lane = laneIndex;
+		carriage.x = entryX;
+		carriage.railY = lane.railY;
+		carriage.targetY = lane.targetY;
+		carriage.z = lane.z;
+		carriage.direction = direction;
+		carriage.exitX = exitX;
+		rangeCarriages_.push_back(std::move(carriage));
 		targets_.push_back(std::move(state));
+	}
+
+	void UpdateRangeCarriages(float dt)
+	{
+		for (auto& carriage : rangeCarriages_)
+		{
+			if (!carriage.active)
+				continue;
+			carriage.x += carriage.direction * targetRailSpeed_ * dt;
+			const glm::vec3 railPoint(carriage.x, carriage.railY, carriage.z);
+			if (carriage.hanger)
+				carriage.hanger->SetPosition(railPoint);
+			if (carriage.rod)
+			{
+				glm::vec3 rodBottom(carriage.x, carriage.targetY + targetRadius_, carriage.z);
+				for (auto& target : targets_)
+				{
+					if (target.id != carriage.id || !target.object || !target.attachedToRod)
+						continue;
+					// Constrain the target to the carriage and use its actual transform
+					// for the lower endpoint, keeping the connecting rod vertical.
+					target.object->SetPosition(glm::vec3(carriage.x, carriage.targetY, carriage.z));
+					rodBottom = target.object->state.position + glm::vec3(0.0f, targetRadius_, 0.0f);
+					break;
+				}
+				carriage.rod->visible = true;
+				SetSegment(carriage.rod.get(), railPoint, rodBottom, 0.05f);
+			}
+
+			const bool reachedExit = carriage.direction > 0.0f
+				? carriage.x >= carriage.exitX - 0.25f
+				: carriage.x <= carriage.exitX + 0.25f;
+			if (!reachedExit)
+				continue;
+
+			// The carriage and its rod disappear inside the exit box. A detached
+			// target is independent and continues falling/fading on its own.
+			carriage.active = false;
+			if (carriage.rod)
+				carriage.rod->visible = false;
+			if (carriage.hanger)
+				carriage.hanger->visible = false;
+			for (auto& target : targets_)
+			{
+				if (target.id != carriage.id || !target.object || !target.attachedToRod)
+					continue;
+				target.reachedExit = true;
+				target.fading = true;
+				target.falling = true;
+				target.fadeRemaining = 0.0f;
+				target.alpha = 0.0f;
+				target.object->visible = false;
+			}
+		}
 	}
 
 	void UpdateProjectilesAndTargets(float dt)
@@ -1251,36 +1421,34 @@ public:
 		}
 		const glm::vec3 gravity(0.0f, -gravityStrength_, 0.0f);
 
-		// Save the previous target transform for swept collision tests, then
-		// integrate target motion and any fade that is already underway.
+		// Save the previous target transform for swept collision tests. Attached
+		// targets follow their carriage; released targets become ballistic.
 		for (auto& target : targets_)
 		{
 			if (!target.object)
 				continue;
 			target.prevPos = target.object->state.position;
 			target.prevOrientation = target.object->state.orientation;
-			if (!target.fading)
+			if (target.attachedToRod)
 			{
-				target.life -= dt;
-				if (target.life <= 0.0f)
-				{
-					target.fading = true;
-					target.falling = true;
-					target.fadeRemaining = fadeDuration_;
-				}
+				target.object->SetPosition(target.prevPos + target.velocity * dt);
 			}
-			if (target.fading)
+			else
 			{
-				target.falling = true;
 				target.velocity += gravity * dt;
-				target.fadeRemaining = std::max(0.0f, target.fadeRemaining - dt);
-				target.alpha = fadeDuration_ > 0.0f ? target.fadeRemaining / fadeDuration_ : 0.0f;
+				if (target.fading)
+				{
+					target.falling = true;
+					target.fadeRemaining = std::max(0.0f, target.fadeRemaining - dt);
+					target.alpha = fadeDuration_ > 0.0f ? target.fadeRemaining / fadeDuration_ : 0.0f;
+				}
+				target.object->SetPosition(target.prevPos + target.velocity * dt);
+				target.object->SetOrientation(IntegrateOrientation(
+					target.prevOrientation, target.angularVelocity, dt));
 			}
-			target.object->SetPosition(target.prevPos + target.velocity * dt);
-			target.object->SetOrientation(IntegrateOrientation(
-				target.prevOrientation, target.angularVelocity, dt));
 			SetObjectAlpha(*target.object, target.alpha);
 		}
+		UpdateRangeCarriages(dt);
 
 		// Fly unattached arrows, or keep attached arrows in the target's local frame.
 		for (auto& arrow : arrows_)
@@ -1387,9 +1555,8 @@ public:
 				|| (targets_[i].fading && targets_[i].fadeRemaining <= 0.0f);
 			if (!dead)
 			{
-				const glm::vec3 center = player ? player->state.position : glm::vec3(0.0f);
 				const glm::vec3 p = targets_[i].object->state.position;
-				if (std::abs(p.x - center.x) > 10.0f || p.y < -5.0f)
+				if (std::abs(p.x - rangeCenter_.x) > 10.0f || p.y < -5.0f)
 				{
 					targets_[i].fading = true;
 					targets_[i].falling = true;
@@ -1405,6 +1572,20 @@ public:
 			}
 			else
 				++i;
+		}
+
+		for (size_t i = 0; i < rangeCarriages_.size(); )
+		{
+			if (rangeCarriages_[i].active)
+			{
+				++i;
+				continue;
+			}
+			if (rangeCarriages_[i].rod)
+				scene->RemoveObject(rangeCarriages_[i].rod);
+			if (rangeCarriages_[i].hanger)
+				scene->RemoveObject(rangeCarriages_[i].hanger);
+			rangeCarriages_.erase(rangeCarriages_.begin() + static_cast<long long>(i));
 		}
 	}
 
@@ -1723,6 +1904,28 @@ public:
 	}
 
 private:
+	struct RangeLane
+	{
+		float z = 0.0f;
+		float targetY = 0.0f;
+		float railY = 0.0f;
+	};
+
+	struct RangeCarriage
+	{
+		std::shared_ptr<fe::Object> rod;
+		std::shared_ptr<fe::Object> hanger;
+		size_t id = 0;
+		size_t lane = 0;
+		float x = 0.0f;
+		float railY = 0.0f;
+		float targetY = 0.0f;
+		float z = 0.0f;
+		float direction = 1.0f;
+		float exitX = 0.0f;
+		bool active = true;
+	};
+
 	void InitSoundEffects()
 	{
 		const bool drawLoaded = audio_.loadFile("bow_draw", "Sounds/bow_draw.mp3");
@@ -1843,7 +2046,6 @@ private:
 	float arrowLength_ = 0.35f;
 	float arrowMaxSpeed_ = 65.0f;
 	float arrowLifeSeconds_ = 8.0f;
-	float targetLifeSeconds_ = 12.0f;
 	float fadeDuration_ = 1.5f;
 	float gravityStrength_ = 20.0f;
 	float arrowMass_ = 0.15f;
@@ -1852,6 +2054,18 @@ private:
 	float targetRadius_ = 0.22f;
 	float targetThickness_ = 0.08f;
 	size_t nextTargetId_ = 1;
+
+	bool rangeCreated_ = false;
+	float rangeGroundY_ = 0.0f;
+	glm::vec3 rangeCenter_{0.0f};
+	// Keep the boxes unchanged while shortening the center-to-center span by 30%.
+	static constexpr float rangeBoxCenterOffset_ = 7.5f * 0.70f;
+	static constexpr float rangeBoxHalfWidth_ = 0.70f;
+	// A 150% increase means the original spacing plus 150% of itself.
+	static constexpr float targetLaneSpacing_ = 0.9f * 2.50f;
+	std::array<RangeLane, 5> rangeLanes_{};
+	std::vector<RangeCarriage> rangeCarriages_;
+	float targetRailSpeed_ = 2.5f;
 
 	struct ArrowShot {
 		std::shared_ptr<fe::Object> object;
@@ -1874,11 +2088,12 @@ private:
 		glm::quat prevOrientation{1.0f, 0.0f, 0.0f, 0.0f};
 		glm::vec3 velocity{0.0f};
 		glm::vec3 angularVelocity{0.0f};
-		float life = 0.0f;
 		float fadeRemaining = 0.0f;
 		float alpha = 1.0f;
 		bool falling = false;
 		bool fading = false;
+		bool attachedToRod = true;
+		bool reachedExit = false;
 	};
 	std::vector<ArrowShot> arrows_;
 	std::vector<TargetState> targets_;
