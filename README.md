@@ -1,4 +1,4 @@
-# SuperFlight
+# SuperShot
 
 Lightweight VR shooting simulator game with support for Quest Native and Web!
 
