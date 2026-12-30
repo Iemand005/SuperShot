@@ -19,6 +19,7 @@
 #include <Object.hpp>
 #include <Character.hpp>
 #include <Primitives.hpp>
+#include <ImageLoader.hpp>
 #include <components/TunnelGenerator.hpp>
 #include <xr/OpenXR.hpp>
 #include <audio/Audio.hpp>
@@ -620,6 +621,145 @@ public:
 			{center.x + outwardSign * halfX, center.y + 0.85f, center.z}, 0.09f);
 	}
 
+	static bool FloorImageHasAlpha(const fe::ImageData& image)
+	{
+		if (image.channels != 4)
+			return false;
+		for (size_t i = 3; i < image.pixels.size(); i += 4)
+			if (image.pixels[i] < 255)
+				return true;
+		return false;
+	}
+
+	static fe::ImageData CropFloorTextureTile(const fe::ImageData& sheet, int col, int rowFromTop,
+		int xOffset = 0, int cropWidth = 16)
+	{
+		fe::ImageData out;
+		constexpr int tileSize = 16;
+		if (sheet.width < 3 * tileSize || sheet.height < 4 * tileSize ||
+			sheet.channels <= 0 || sheet.pixels.empty() || col < 0 || col >= 3 ||
+			rowFromTop < 0 || rowFromTop >= 4 || xOffset < 0 || cropWidth <= 0 ||
+			xOffset + cropWidth > tileSize)
+			return out;
+
+		out.width = cropWidth;
+		out.height = tileSize;
+		out.channels = sheet.channels;
+		const size_t rowBytes = static_cast<size_t>(cropWidth) * sheet.channels;
+		out.pixels.resize(rowBytes * tileSize);
+		const int srcX = col * tileSize + xOffset;
+		// ImageLoader flips the source vertically; convert the requested
+		// top-origin atlas row to the flipped pixel buffer.
+		const int srcY = sheet.height - (rowFromTop + 1) * tileSize;
+		for (int y = 0; y < tileSize; ++y)
+		{
+			const auto src = sheet.pixels.begin() +
+				(static_cast<size_t>(srcY + y) * sheet.width + srcX) * sheet.channels;
+			std::copy(src, src + rowBytes, out.pixels.begin() + static_cast<size_t>(y) * rowBytes);
+		}
+		return out;
+	}
+
+	std::shared_ptr<fe::Object> AddFloorSection(const char* name,
+		float xMin, float xMax, float zMin, float zMax,
+		const char* topPath, const fe::ImageData* topImage,
+		const char* sidePath, bool fitTopU, bool leftSide, bool rightSide)
+	{
+		const float width = xMax - xMin;
+		const float depth = zMax - zMin;
+		if (!scene || width <= 0.0f || depth <= 0.0f)
+			return nullptr;
+		constexpr float thickness = 0.20f;
+
+		// One texture tile covers one metre, except transition strips where the
+		// complete cropped tile is fitted across the strip width.
+		const float topU = fitTopU ? 1.0f : width;
+		fe::CubeUVs topUVs{};
+		topUVs.top = {0.0f, 0.0f, topU, depth};
+		auto topMesh = fe::Primitives::GenerateCube({fe::PlaneDirection::Top}, topUVs);
+		if (topImage && !topImage->pixels.empty())
+		{
+			topMesh.loadTexture(*topImage, fe::TextureScaling::Nearest);
+			if (FloorImageHasAlpha(*topImage))
+				topMesh.SetHasTransparency(true);
+		}
+		else
+		{
+			topMesh.loadTexture(topPath, fe::TextureScaling::Nearest);
+		}
+
+		// Front and back are always on the floor perimeter. Left/right faces
+		// are selectively included so adjacent sections do not duplicate them.
+		fe::CubeUVs frontBackUVs{};
+		frontBackUVs.front = frontBackUVs.back = {0.0f, 0.0f, fitTopU ? 1.0f : width, 1.0f};
+		auto frontBackMesh = fe::Primitives::GenerateCube(
+			{fe::PlaneDirection::Front, fe::PlaneDirection::Back}, frontBackUVs);
+		frontBackMesh.loadTexture(sidePath, fe::TextureScaling::Nearest);
+
+		auto object = std::make_shared<fe::Object>();
+		object->name = name;
+		object->isStatic = true;
+		object->SetPosition({(xMin + xMax) * 0.5f, rangeGroundY_ - thickness * 0.5f,
+			(zMin + zMax) * 0.5f});
+		object->SetScale({width, thickness, depth});
+		object->PushMesh(std::move(topMesh));
+		object->PushMesh(std::move(frontBackMesh));
+
+		if (leftSide)
+		{
+			fe::CubeUVs uv{};
+			uv.left = {0.0f, 0.0f, depth, 1.0f};
+			auto mesh = fe::Primitives::GenerateCube({fe::PlaneDirection::Left}, uv);
+			mesh.loadTexture(sidePath, fe::TextureScaling::Nearest);
+			object->PushMesh(std::move(mesh));
+		}
+		if (rightSide)
+		{
+			fe::CubeUVs uv{};
+			uv.right = {0.0f, 0.0f, depth, 1.0f};
+			auto mesh = fe::Primitives::GenerateCube({fe::PlaneDirection::Right}, uv);
+			mesh.loadTexture(sidePath, fe::TextureScaling::Nearest);
+			object->PushMesh(std::move(mesh));
+		}
+		scene->AddObject(object);
+		return object;
+	}
+
+	void CreateFloor()
+	{
+		const fe::ImageData grassSheet = fe::ImageLoader::Load("resources/textures/grass_top.png", 4);
+		const fe::ImageData grassTop = CropFloorTextureTile(grassSheet, 1, 1);
+		// Trim the dark dirt-facing edge columns from the bottom atlas tiles.
+		const fe::ImageData transitionLeft = CropFloorTextureTile(grassSheet, 0, 3, 0, 12);
+		const fe::ImageData transitionRight = CropFloorTextureTile(grassSheet, 2, 3, 4, 12);
+
+		const float leftBoxCenter = rangeCenter_.x - rangeBoxCenterOffset_;
+		const float rightBoxCenter = rangeCenter_.x + rangeBoxCenterOffset_;
+		const float leftInnerEdge = leftBoxCenter + rangeBoxHalfWidth_;
+		const float rightInnerEdge = rightBoxCenter - rangeBoxHalfWidth_;
+		const float floorMinX = rangeCenter_.x - 10.0f;
+		const float floorMaxX = rangeCenter_.x + 10.0f;
+		const float floorMinZ = rangeCenter_.z - 4.0f * targetLaneSpacing_;
+		const float floorMaxZ = playerSpawn.z + 2.0f;
+
+		// Dirt stops at the inner box edges. The inner half of each box is the
+		// transition; grass starts at the middle posts and continues outside.
+		AddFloorSection("FloorDirt", leftInnerEdge, rightInnerEdge, floorMinZ, floorMaxZ,
+			"resources/textures/dirt.png", nullptr, "resources/textures/dirt.png", false, false, false);
+		AddFloorSection("FloorTransitionLeft", leftBoxCenter, leftInnerEdge, floorMinZ, floorMaxZ,
+			"resources/textures/grass.png", &transitionLeft,
+			"resources/textures/grass_side.png", true, false, false);
+		AddFloorSection("FloorTransitionRight", rightInnerEdge, rightBoxCenter, floorMinZ, floorMaxZ,
+			"resources/textures/grass.png", &transitionRight,
+			"resources/textures/grass_side.png", true, false, false);
+		AddFloorSection("FloorGrassLeft", floorMinX, leftBoxCenter, floorMinZ, floorMaxZ,
+			"resources/textures/grass.png", &grassTop,
+			"resources/textures/grass_side.png", false, true, false);
+		AddFloorSection("FloorGrassRight", rightBoxCenter, floorMaxX, floorMinZ, floorMaxZ,
+			"resources/textures/grass.png", &grassTop,
+			"resources/textures/grass_side.png", false, false, true);
+	}
+
 	void CreateShootingRange()
 	{
 		if (!scene || rangeCreated_)
@@ -628,8 +768,8 @@ public:
 		rangeGroundY_ = playerSpawn.y - 1.0f;
 		rangeCenter_ = playerSpawn + glm::vec3(0.0f, 1.4f, -6.0f);
 
-		// Keep only the boxes and their rail mechanism for now. Decorative
-		// scenery is intentionally omitted while the mechanism is reworked.
+		// Keep the box/rail mechanism and add the textured floor while the
+		// surrounding scenery is reworked.
 		const glm::vec3 iron{0.16f, 0.18f, 0.20f};
 		for (size_t i = 0; i < rangeLanes_.size(); ++i)
 		{
@@ -653,6 +793,7 @@ public:
 			AddRangeSegment(("TargetRail" + std::to_string(i)).c_str(), iron,
 				{railLeftX, lane.railY, lane.z}, {railRightX, lane.railY, lane.z}, 0.065f);
 		}
+		CreateFloor();
 	}
 	
 	std::shared_ptr<fe::Object> SpawnBallInBowl(const char *name, glm::vec3 color)
