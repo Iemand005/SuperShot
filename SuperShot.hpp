@@ -9,7 +9,6 @@
 #include <utility>
 #include <vector>
 #include <deque>
-#include <random>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -24,6 +23,7 @@
 #include <components/TunnelGenerator.hpp>
 #include <xr/OpenXR.hpp>
 #include <audio/Audio.hpp>
+#include <Random.hpp>
 #include <Log.hpp>
 
 #include "ChunkManager.hpp"
@@ -1120,9 +1120,7 @@ public:
 		{
 			StopBowDrawSound();
 			{
-				static std::mt19937 rng(std::random_device{}());
-				std::uniform_real_distribution<float> dist(0.9f, 1.1f);
-				audio_.play("bow_release", dist(rng));
+				audio_.play("bow_release", fe::Random::NextFloat(0.9f, 1.1f));
 			}
 			if (bowPull_ >= bowMinPullToFire_)
 			{
@@ -1400,9 +1398,7 @@ public:
 
 		arrow.stuck = true;
 		{
-			static std::mt19937 rng(std::random_device{}());
-			std::uniform_real_distribution<float> dist(0.9f, 1.1f);
-			audio_.play("arrow_impact", dist(rng));
+			audio_.play("arrow_impact", fe::Random::NextFloat(0.9f, 1.1f));
 		}
 		arrow.targetId = target.id;
 		arrow.velocity = glm::vec3(0.0f);
@@ -1428,9 +1424,7 @@ public:
 		// Desktop firing has no bow-draw gesture; use the release effect for the shot.
 		StopBowDrawSound();
 		{
-			static std::mt19937 rng(std::random_device{}());
-			std::uniform_real_distribution<float> dist(0.9f, 1.1f);
-			audio_.play("bow_release", dist(rng));
+			audio_.play("bow_release", fe::Random::NextFloat(0.9f, 1.1f));
 		}
 		// Fire from just in front of the camera along the aim direction, full draw.
 		FireArrow(camera->GetPos() + camera->front * 0.5f, camera->front, 1.0f);
@@ -2100,9 +2094,7 @@ private:
 		if (bowDrawSoundPlaying_)
 			return;
 		{
-			static std::mt19937 rng(std::random_device{}());
-			std::uniform_real_distribution<float> dist(0.9f, 1.1f);
-			bowDrawSoundPlaying_ = audio_.play("bow_draw", dist(rng));
+			bowDrawSoundPlaying_ = audio_.play("bow_draw", fe::Random::NextFloat(0.9f, 1.1f));
 		}
 	}
 
