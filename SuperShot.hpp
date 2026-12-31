@@ -205,7 +205,8 @@ public:
 	void LoadHandModel()
 	{
 		constexpr const char *handPath = "resources/Hand.glb";
-		for (int i = 0; i < 2; ++i)
+		// Left hand is hidden: the bow occupies that hand.
+		for (int i = 1; i < 2; ++i)
 		{
 			handModels_[i] = std::make_unique<HandModel>(handPath);
 			if (!handModels_[i]->IsLoaded())
@@ -374,7 +375,7 @@ public:
 		for (size_t i = 0; i < 2; ++i)
 		{
 			hands_[i].cube = AddCube(names[i], colors[i], 0.08f, playerSpawn + offsets[i]);
-			hands_[i].cube->visible = active[i];
+			hands_[i].cube->visible = (i == 1) && active[i]; // left hand hidden (bow)
 		}
 	}
 
@@ -948,7 +949,7 @@ public:
 			if (!hand.cube)
 				continue;
 			const bool followsModel = handModels_[i] && handModels_[i]->IsLoaded();
-			hand.cube->visible = poseActive[i] && !followsModel;
+			hand.cube->visible = (i == 1) && poseActive[i] && !followsModel;
 			if (!poseActive[i])
 			{
 				hand.touching = false;
@@ -982,7 +983,7 @@ public:
 			if (!model || !model->IsLoaded()) continue;
 			auto handRoot = model->GetRoot();
 			const bool active = poseActive[i];
-			handRoot->visible = active;
+			handRoot->visible = (i == 1) && active;
 			if (active)
 			{
 				handRoot->SetPosition(gripPos[i]);
