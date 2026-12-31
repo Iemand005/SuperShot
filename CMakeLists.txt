@@ -116,7 +116,12 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/../EmscriptenConfig.cmake)
 if(EMSCRIPTEN)
 	file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../Assets" SUPERSHOT_ASSETS_PATH)
 	file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Sounds" SUPERSHOT_SOUNDS_PATH)
-	setup_emscripten_target(SuperShot RESOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/resources EXTRA_LINK_OPTIONS --preload-file=${SUPERSHOT_ASSETS_PATH}@Assets --preload-file=${SUPERSHOT_SOUNDS_PATH}@Sounds)
+	# Modularized factory + INVOKE_RUN=0 enables host-controlled hot reload.
+	setup_emscripten_target(SuperShot
+		RESOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/resources
+		HOT_RELOAD ON
+		EXPORT_NAME createSuperShotModule
+		EXTRA_LINK_OPTIONS --preload-file=${SUPERSHOT_ASSETS_PATH}@Assets --preload-file=${SUPERSHOT_SOUNDS_PATH}@Sounds)
 	if(CMAKE_BUILD_TYPE STREQUAL "Release")
 		set(PAGES ${CMAKE_CURRENT_SOURCE_DIR}/../FenixWeb/docs/SuperShot)
 		add_custom_command(TARGET SuperShot POST_BUILD
