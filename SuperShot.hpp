@@ -904,8 +904,7 @@ public:
 			float bestDist = std::numeric_limits<float>::max();
 			for (const auto &object : grabbable_)
 			{
-				if (!object)
-					continue;
+				if (!object) continue;
 				const float reach = cubeExtent * scale + ballRadius_ * object->state.scale.x;
 				const float dist = glm::length(pos - object->state.position);
 				if (dist <= reach && dist < bestDist)
