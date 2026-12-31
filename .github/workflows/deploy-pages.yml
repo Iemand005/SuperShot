@@ -15,9 +15,8 @@ permissions:
 env:
   EMSDK_VERSION: 4.0.9
 
-  EM_COMPILER_WRAPPER: ccache
   CCACHE_DIR: ${{ github.workspace }}/.ccache
-  CCACHE_MAXSIZE: 1G
+  CCACHE_MAXSIZE: 2G
   CCACHE_COMPRESS: true
   CCACHE_COMPILERCHECK: content
   CCACHE_BASEDIR: ${{ github.workspace }}
@@ -78,22 +77,36 @@ jobs:
           restore-keys: |
             ccache-${{ runner.os }}-${{ env.EMSDK_VERSION }}-
 
-      - name: Reset cache statistics
-        run: ccache -z
+      - name: Configure ccache
+        run: |
+          ccache --version
+          ccache -M 2G
+          ccache -z
 
       - name: Configure
         run: |
           emcmake cmake -S SuperShot -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DFE_INCLUDE_WEBXR=ON \
-            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Verify compiler cache configuration
+        run: |
+          ccache -p
+          grep -E 'CMAKE_(C|CXX)_COMPILER_LAUNCHER' build/CMakeCache.txt
 
       - name: Build
         run: cmake --build build --parallel
 
       - name: Show compiler cache statistics
         if: always()
-        run: ccache -s
+        run: |
+          echo "=== Ccache statistics ==="
+          ccache -s
+          echo "=== Cache directory ==="
+          du -sh "$CCACHE_DIR" || true
 
       - name: Assemble the site
         run: |
