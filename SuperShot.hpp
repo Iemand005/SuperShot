@@ -95,6 +95,15 @@ public:
 			CreateBall();
 		ballKeyWasDown_ = spawnBallDown;
 
+		const bool glockTestDown = window->IsKeyDown(SDL_SCANCODE_G);
+		if (glockTestDown && !glockTestKeyWasDown_)
+			TriggerInspectionGunSlide(0);
+		glockTestKeyWasDown_ = glockTestDown;
+		const bool desertTestDown = window->IsKeyDown(SDL_SCANCODE_H);
+		if (desertTestDown && !desertTestKeyWasDown_)
+			TriggerInspectionGunSlide(1);
+		desertTestKeyWasDown_ = desertTestDown;
+
 		// Terrain is disabled: no chunks are streamed, so there is nothing
 		// under the player and they float in the tunnel.
 		Update();
@@ -102,6 +111,7 @@ public:
 
 		HandleXRInputs();
 		UpdateControllerCubes(dt);
+		UpdateInspectionGunSlides(dt);
 		UpdateProjectilesAndTargets(dt);
 
 		RespawnIfFell();
@@ -116,6 +126,7 @@ public:
 		// Terrain is disabled; keep the player floating in the tunnel.
 		HandleXRInputs();
 		UpdateControllerCubes(dt);
+		UpdateInspectionGunSlides(dt);
 		UpdateProjectilesAndTargets(dt);
 
 		RespawnIfFell();
@@ -136,6 +147,7 @@ public:
 		if (tunnelEnabled_)
 			CreateTunnel();
 		CreateBow();
+		CreateGunInspection();
 	}
 
 	// The tunnel is anchored to the player and streams past them: the camera
@@ -572,6 +584,305 @@ public:
 		bowArrow_ = AddMeshObject("BowArrow", MakeArrowMesh(),
 			{0.90f, 0.88f, 0.72f}, playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
 		bowArrow_->visible = false;
+	}
+
+	// A small cylinder along local Z, used for the inspection ammo models.
+	static fe::Mesh<> MakeInspectionCylinder(float radius, float length, int sides = 12)
+	{
+		constexpr float pi = 3.14159265359f;
+		sides = std::max(3, sides);
+		const float halfLength = length * 0.5f;
+		std::vector<fe::Vertex> vertices;
+		std::vector<unsigned int> indices;
+
+		// Two side rings, with radial normals.
+		for (int ring = 0; ring < 2; ++ring)
+		{
+			const float z = ring == 0 ? -halfLength : halfLength;
+			for (int i = 0; i < sides; ++i)
+			{
+				const float angle = 2.0f * pi * static_cast<float>(i) / static_cast<float>(sides);
+				const float c = std::cos(angle);
+				const float s = std::sin(angle);
+				vertices.emplace_back(radius * c, radius * s, z, c, s, 0.0f,
+					static_cast<float>(i) / static_cast<float>(sides), static_cast<float>(ring));
+			}
+		}
+
+		// Duplicate the cap rings so the cap normals point along Z.
+		const unsigned int lowerCenter = static_cast<unsigned int>(vertices.size());
+		vertices.emplace_back(0.0f, 0.0f, -halfLength, 0.0f, 0.0f, -1.0f, 0.5f, 0.5f);
+		const unsigned int lowerCap = static_cast<unsigned int>(vertices.size());
+		for (int i = 0; i < sides; ++i)
+		{
+			const float angle = 2.0f * pi * static_cast<float>(i) / static_cast<float>(sides);
+			vertices.emplace_back(radius * std::cos(angle), radius * std::sin(angle), -halfLength,
+				0.0f, 0.0f, -1.0f, static_cast<float>(i) / static_cast<float>(sides), 0.0f);
+		}
+		const unsigned int upperCenter = static_cast<unsigned int>(vertices.size());
+		vertices.emplace_back(0.0f, 0.0f, halfLength, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f);
+		const unsigned int upperCap = static_cast<unsigned int>(vertices.size());
+		for (int i = 0; i < sides; ++i)
+		{
+			const float angle = 2.0f * pi * static_cast<float>(i) / static_cast<float>(sides);
+			vertices.emplace_back(radius * std::cos(angle), radius * std::sin(angle), halfLength,
+				0.0f, 0.0f, 1.0f, static_cast<float>(i) / static_cast<float>(sides), 1.0f);
+		}
+
+		const unsigned int upperRing = static_cast<unsigned int>(sides);
+		for (int i = 0; i < sides; ++i)
+		{
+			const unsigned int current = static_cast<unsigned int>(i);
+			const unsigned int next = static_cast<unsigned int>((i + 1) % sides);
+			indices.push_back(current); indices.push_back(next); indices.push_back(upperRing + next);
+			indices.push_back(current); indices.push_back(upperRing + next); indices.push_back(upperRing + current);
+			indices.push_back(lowerCenter); indices.push_back(lowerCap + next); indices.push_back(lowerCap + current);
+			indices.push_back(upperCenter); indices.push_back(upperCap + current); indices.push_back(upperCap + next);
+		}
+		return fe::Mesh<>(std::move(vertices), std::move(indices));
+	}
+
+	static fe::Mesh<> MakeInspectionBulletMesh()
+	{
+		std::vector<fe::Vertex> vertices;
+		std::vector<unsigned int> indices;
+		const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+		constexpr float radius = 0.018f;
+		constexpr float bodyLength = 0.07f;
+		AppendTransformedMesh(vertices, indices, MakeInspectionCylinder(radius, bodyLength),
+			glm::vec3(0.0f), identity, glm::vec3(1.0f));
+		AppendTransformedMesh(vertices, indices, MakeConeMesh(radius, 0.035f),
+			glm::vec3(0.0f, 0.0f, bodyLength * 0.5f), identity, glm::vec3(1.0f));
+		return fe::Mesh<>(std::move(vertices), std::move(indices));
+	}
+
+	static fe::Mesh<> MakeInspectionGunSlideMesh(float width, float height, float length, bool desertEagle)
+	{
+		std::vector<fe::Vertex> vertices;
+		std::vector<unsigned int> indices;
+		const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+		AppendTransformedMesh(vertices, indices, fe::Primitives::GenerateCube(1.0f),
+			glm::vec3(0.0f), identity, glm::vec3(width, height, length));
+
+		// Build the sights and serrations into the slide mesh so they move together.
+		AppendTransformedMesh(vertices, indices, fe::Primitives::GenerateCube(1.0f),
+			glm::vec3(0.0f, height * 0.5f + 0.012f, length * 0.32f), identity,
+			glm::vec3(width * 0.25f, 0.025f, 0.035f));
+		AppendTransformedMesh(vertices, indices, fe::Primitives::GenerateCube(1.0f),
+			glm::vec3(0.0f, height * 0.5f + 0.012f, -length * 0.35f), identity,
+			glm::vec3(width * 0.25f, 0.025f, 0.035f));
+		const int serrationCount = desertEagle ? 5 : 3;
+		for (int i = 0; i < serrationCount; ++i)
+		{
+			const float z = -length * 0.38f + static_cast<float>(i) * 0.018f;
+			AppendTransformedMesh(vertices, indices, fe::Primitives::GenerateCube(1.0f),
+				glm::vec3(0.0f, 0.0f, z), identity,
+				glm::vec3(width * 1.02f, height * 0.65f, 0.008f));
+		}
+		return fe::Mesh<>(std::move(vertices), std::move(indices));
+	}
+
+	static fe::Mesh<> MakeInspectionMagazineMesh(bool desertEagle)
+	{
+		std::vector<fe::Vertex> vertices;
+		std::vector<unsigned int> indices;
+		const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+		auto addBox = [&](glm::vec3 position, glm::vec3 scale) {
+			AppendTransformedMesh(vertices, indices, fe::Primitives::GenerateCube(1.0f),
+				position, identity, scale);
+		};
+
+		if (desertEagle)
+		{
+			// Overlapping sections form one continuous, curved .50 AE-style body.
+			addBox({0.0f, 0.065f, 0.0f}, {0.10f, 0.17f, 0.055f});
+			addBox({0.0f, -0.065f, -0.02f}, {0.10f, 0.16f, 0.055f});
+			addBox({0.0f, -0.18f, -0.05f}, {0.10f, 0.14f, 0.055f});
+			addBox({0.0f, -0.255f, -0.06f}, {0.13f, 0.03f, 0.07f});
+			addBox({0.0f, 0.155f, 0.0f}, {0.11f, 0.02f, 0.06f});
+		}
+		else
+		{
+			// A compact, continuous 9 mm Glock-style body with attached plates.
+			addBox({0.0f, 0.0f, 0.0f}, {0.085f, 0.24f, 0.045f});
+			addBox({0.0f, -0.125f, -0.008f}, {0.11f, 0.03f, 0.06f});
+			addBox({0.0f, 0.125f, 0.0f}, {0.09f, 0.02f, 0.05f});
+		}
+		return fe::Mesh<>(std::move(vertices), std::move(indices));
+	}
+
+	std::shared_ptr<fe::Object> CreateInspectionMagazine(const char* name,
+		const glm::vec3& position, const glm::quat& orientation, bool desertEagle)
+	{
+		if (!scene)
+			return nullptr;
+		const glm::vec3 color = desertEagle
+			? glm::vec3(0.25f, 0.27f, 0.30f)
+			: glm::vec3(0.08f, 0.09f, 0.10f);
+		auto magazine = std::make_shared<fe::Object>(MakeInspectionMagazineMesh(desertEagle));
+		magazine->name = name;
+		magazine->color = color;
+		magazine->isStatic = true;
+		if (!magazine->meshes.empty())
+			magazine->meshes[0]->SetColor(glm::vec4(color, 1.0f));
+		magazine->SetPosition(position);
+		magazine->SetOrientation(orientation);
+		scene->AddObject(magazine);
+		return magazine;
+	}
+
+	std::shared_ptr<fe::Object> CreateInspectionGun(const char* name,
+		const glm::vec3& position, const glm::quat& orientation, bool desertEagle, size_t index)
+	{
+		if (!scene || index >= inspectionGuns_.size())
+			return nullptr;
+
+		auto gun = std::make_shared<fe::Object>();
+		gun->name = name;
+		gun->isStatic = true;
+		gun->SetPosition(position);
+		gun->SetOrientation(orientation);
+		scene->AddObject(gun);
+		inspectionGuns_[index] = gun;
+
+		auto addGunPart = [&](const char* partName, glm::vec3 color, glm::vec3 partPosition, glm::vec3 scale) {
+			auto* part = AddChildCube(*gun, partName, color);
+			part->SetPosition(partPosition);
+			part->SetScale(scale);
+			return part;
+		};
+
+		const float slideLength = desertEagle ? 0.55f : 0.36f;
+		const float slideWidth = desertEagle ? 0.13f : 0.10f;
+		const float slideHeight = desertEagle ? 0.105f : 0.075f;
+		const glm::vec3 slideRest(0.0f, desertEagle ? 0.065f : 0.055f,
+			desertEagle ? 0.03f : 0.02f);
+		const glm::vec3 slideColor = desertEagle
+			? glm::vec3(0.42f, 0.44f, 0.47f)
+			: glm::vec3(0.12f, 0.14f, 0.16f);
+		const glm::vec3 frameColor = desertEagle
+			? glm::vec3(0.10f, 0.11f, 0.13f)
+			: glm::vec3(0.07f, 0.08f, 0.09f);
+		const glm::vec3 gripColor = desertEagle
+			? glm::vec3(0.12f, 0.10f, 0.08f)
+			: glm::vec3(0.06f, 0.07f, 0.08f);
+
+		// The slide has unit scale; its mesh contains the actual dimensions and details.
+		auto slide = std::make_unique<fe::Object>(
+			MakeInspectionGunSlideMesh(slideWidth, slideHeight, slideLength, desertEagle));
+		slide->name = "Slide";
+		slide->color = slideColor;
+		slide->isStatic = true;
+		if (!slide->meshes.empty())
+			slide->meshes[0]->SetColor(glm::vec4(slideColor, 1.0f));
+		fe::Object* slidePtr = slide.get();
+		gun->AddChild(std::move(slide));
+		slidePtr->SetPosition(slideRest);
+		inspectionGunSlides_[index] = slidePtr;
+		inspectionGunSlideRest_[index] = slideRest;
+		inspectionGunSlideTravel_[index] = desertEagle ? 0.075f : 0.055f;
+		inspectionGunSlideTimers_[index] = 0.0f;
+
+		const float frameWidth = desertEagle ? 0.12f : 0.09f;
+		const float frameHeight = desertEagle ? 0.09f : 0.075f;
+		const float frameLength = desertEagle ? 0.51f : 0.30f;
+		addGunPart("Frame", frameColor, {0.0f, desertEagle ? -0.035f : -0.025f, 0.02f},
+			{frameWidth, frameHeight, frameLength});
+
+		const float barrelLength = desertEagle ? 0.20f : 0.16f;
+		const float barrelZ = desertEagle ? 0.29f : 0.23f;
+		const float barrelRadius = desertEagle ? 0.065f : 0.045f;
+		addGunPart("Barrel", {0.06f, 0.07f, 0.08f},
+			{0.0f, slideRest.y, barrelZ}, {barrelRadius, barrelRadius, barrelLength});
+		addGunPart("Muzzle", {0.03f, 0.03f, 0.035f},
+			{0.0f, slideRest.y, barrelZ + barrelLength * 0.5f + 0.012f},
+			{barrelRadius * 1.2f, barrelRadius * 1.2f, 0.025f});
+
+		// Positive X rotation makes the grip lean backward, away from the muzzle.
+		const float gripAngle = desertEagle ? 20.0f : 15.0f;
+		auto* grip = addGunPart("Grip", gripColor,
+			{0.0f, desertEagle ? -0.18f : -0.18f, desertEagle ? -0.175f : -0.13f},
+			{desertEagle ? 0.11f : 0.09f, desertEagle ? 0.29f : 0.25f,
+				desertEagle ? 0.13f : 0.11f});
+		grip->SetOrientation(glm::angleAxis(
+			glm::radians(gripAngle), glm::vec3(1.0f, 0.0f, 0.0f)));
+
+		auto* gunMagazine = addGunPart("GunMagazine", {0.06f, 0.06f, 0.07f},
+			{0.0f, desertEagle ? -0.22f : -0.19f, desertEagle ? -0.14f : -0.12f},
+			{desertEagle ? 0.095f : 0.075f, desertEagle ? 0.24f : 0.20f,
+				desertEagle ? 0.09f : 0.075f});
+		gunMagazine->SetOrientation(glm::angleAxis(
+			glm::radians(gripAngle), glm::vec3(1.0f, 0.0f, 0.0f)));
+
+		addGunPart("TriggerGuardBottom", {0.05f, 0.05f, 0.06f},
+			{0.0f, desertEagle ? -0.13f : -0.105f, 0.02f},
+			{desertEagle ? 0.045f : 0.035f, 0.025f, desertEagle ? 0.20f : 0.16f});
+		addGunPart("TriggerGuardFront", {0.05f, 0.05f, 0.06f},
+			{0.0f, desertEagle ? -0.07f : -0.055f, desertEagle ? 0.12f : 0.09f},
+			{desertEagle ? 0.045f : 0.035f, desertEagle ? 0.12f : 0.10f, 0.025f});
+		addGunPart("Trigger", {0.04f, 0.04f, 0.05f}, {0.0f, -0.075f, 0.025f}, {0.025f, 0.06f, 0.025f});
+		return gun;
+	}
+
+	void TriggerInspectionGunSlide(size_t index)
+	{
+		if (index >= inspectionGunSlideTimers_.size())
+			return;
+		inspectionGunSlideTimers_[index] = inspectionSlideDuration_;
+	}
+
+	void UpdateInspectionGunSlides(float dt)
+	{
+		dt = std::max(0.0f, dt);
+		for (size_t i = 0; i < inspectionGunSlides_.size(); ++i)
+		{
+			auto* slide = inspectionGunSlides_[i];
+			if (!slide)
+				continue;
+			float& remaining = inspectionGunSlideTimers_[i];
+			remaining = std::max(0.0f, remaining - dt);
+			const float t = inspectionSlideDuration_ > 0.0f
+				? std::clamp((inspectionSlideDuration_ - remaining) / inspectionSlideDuration_, 0.0f, 1.0f)
+				: 1.0f;
+			// Rapid rearward travel followed by a slower return to battery.
+			const float extension = t < 0.35f ? t / 0.35f : (1.0f - t) / 0.65f;
+			const float offset = -inspectionGunSlideTravel_[i] * std::clamp(extension, 0.0f, 1.0f);
+			slide->SetPosition(inspectionGunSlideRest_[i] + glm::vec3(0.0f, 0.0f, offset));
+		}
+	}
+
+	// Two inspection models: a compact Glock 17 and a larger Desert Eagle.
+	void CreateGunInspection()
+	{
+		if (!scene)
+			return;
+
+		// Left of the spawn and a little in front, where the player can inspect them.
+		const glm::vec3 origin = playerSpawn + glm::vec3(-2.0f, 1.0f, -2.0f);
+		const glm::quat inspectionRotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		CreateInspectionGun("InspectionGlock17", origin + glm::vec3(0.0f, 0.35f, 0.0f),
+			inspectionRotation, false, 0);
+		CreateInspectionGun("InspectionDesertEagle", origin + glm::vec3(0.0f, -0.20f, 0.0f),
+			inspectionRotation, true, 1);
+
+		for (int i = 0; i < 3; ++i)
+		{
+			const float x = -0.45f + 0.22f * static_cast<float>(i);
+			const std::string casingName = "InspectionCasing" + std::to_string(i);
+			auto casing = AddMeshObject(casingName.c_str(), MakeInspectionCylinder(0.022f, 0.075f),
+				{0.72f, 0.48f, 0.16f}, origin + glm::vec3(x, -0.65f, 0.45f));
+			casing->SetOrientation(inspectionRotation);
+			const std::string bulletName = "InspectionBullet" + std::to_string(i);
+			auto bullet = AddMeshObject(bulletName.c_str(), MakeInspectionBulletMesh(),
+				{0.55f, 0.58f, 0.62f}, origin + glm::vec3(x, -0.65f, 0.75f));
+			bullet->SetOrientation(inspectionRotation);
+		}
+
+		// Matching display magazines: straight 9 mm and larger curved .50 AE.
+		CreateInspectionMagazine("InspectionGlockMagazine",
+			origin + glm::vec3(0.45f, 0.05f, 0.45f), inspectionRotation, false);
+		CreateInspectionMagazine("InspectionDesertEagleMagazine",
+			origin + glm::vec3(0.45f, -0.50f, 0.45f), inspectionRotation, true);
 	}
 
 	std::shared_ptr<fe::Object> AddRangeBlock(const char* name, glm::vec3 color,
@@ -2019,6 +2330,7 @@ public:
 		fe::EditableGame::DrawDebugUI();
 
 		ImGui::Begin("SuperFlight");
+		ImGui::Text("Gun inspection test fire: G = Glock 17 slide, H = Desert Eagle slide");
 
 		if (ImGui::CollapsingHeader("Terrain"))
 		{
@@ -2145,6 +2457,8 @@ private:
 	glm::vec3 bowlCenter_{0.0f, 0.0f, 8.4f};
 	size_t ballsSpawned_ = 0;
 	bool ballKeyWasDown_ = false;
+	bool glockTestKeyWasDown_ = false;
+	bool desertTestKeyWasDown_ = false;
 
 	const glm::vec3 playerSpawn{0.0f, 33.0f, 10.0f};
 
@@ -2175,6 +2489,14 @@ private:
 	glm::vec3 grabOffset_{0.0f};
 	glm::quat grabRotation_{1.0f, 0.0f, 0.0f, 0.0f};
 	bool grabWasStatic_ = false;
+
+	// Inspection gun rig
+	std::array<std::shared_ptr<fe::Object>, 2> inspectionGuns_{};
+	std::array<fe::Object*, 2> inspectionGunSlides_{};
+	std::array<glm::vec3, 2> inspectionGunSlideRest_{};
+	std::array<float, 2> inspectionGunSlideTravel_{};
+	std::array<float, 2> inspectionGunSlideTimers_{};
+	float inspectionSlideDuration_ = 0.14f;
 
 	// Bow and arrow rig
 	fe::Audio audio_;
