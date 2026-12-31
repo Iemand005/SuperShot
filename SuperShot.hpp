@@ -1118,7 +1118,6 @@ public:
 		if (bowGrabbed_ && (!rightPoseActive || !rightGripNow))
 		{
 			StopBowDrawSound();
-			audio_.play("bow_release", fe::Random::NextFloat(0.9f, 1.1f));
 
 			if (bowPull_ >= bowMinPullToFire_)
 			{
@@ -1419,11 +1418,8 @@ public:
 	{
 		if (!camera)
 			return;
-		// Desktop firing has no bow-draw gesture; use the release effect for the shot.
+		// Desktop firing has no bow-draw gesture; FireArrow plays the shot sound.
 		StopBowDrawSound();
-		{
-			audio_.play("bow_release", fe::Random::NextFloat(0.9f, 1.1f));
-		}
 		// Fire from just in front of the camera along the aim direction, full draw.
 		FireArrow(camera->GetPos() + camera->front * 0.5f, camera->front, 1.0f);
 	}
@@ -1433,6 +1429,8 @@ public:
 		pullRatio = std::clamp(pullRatio, 0.0f, 1.0f);
 		if (pullRatio <= 0.01f || glm::length(dir) < 1e-6f)
 			return;
+
+		audio_.play("bow_release", fe::Random::NextFloat(0.9f, 1.1f));
 
 		const glm::vec3 aimDir = glm::normalize(dir);
 		auto arrow = AddMeshObject("Arrow", MakeArrowMesh(),
@@ -2084,16 +2082,14 @@ private:
 		if (!impactLoaded)
 			fe::LogWarning("SuperShot: failed to load Sounds/arrow_impact.mp3");
 		if (drawLoaded)
-			audio_.setLooping("bow_draw", true);
+			audio_.setLooping("bow_draw", false); // one-shot stretch sound per draw
 	}
 
 	void StartBowDrawSound()
 	{
 		if (bowDrawSoundPlaying_)
 			return;
-		{
-			bowDrawSoundPlaying_ = audio_.play("bow_draw", fe::Random::NextFloat(0.9f, 1.1f));
-		}
+		bowDrawSoundPlaying_ = audio_.play("bow_draw", fe::Random::NextFloat(0.9f, 1.1f));
 	}
 
 	void StopBowDrawSound()
