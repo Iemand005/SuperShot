@@ -43,7 +43,6 @@ jobs:
       - uses: emscripten-core/setup-emsdk@v16
         with:
           version: ${{ env.EMSDK_VERSION }}
-          actions-cache-folder: emsdk-cache
 
       - name: Compile and link the game
         run: |
