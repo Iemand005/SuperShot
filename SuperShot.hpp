@@ -1060,7 +1060,7 @@ public:
 			bowGrabbed_ = false;
 			bowPull_ = 0.0f;
 			bowGrabPullOffset_ = 0.0f;
-			bowHapticTimer_ = 0.0f;
+			bowHapticLastStep_ = 0;
 			bowRightGripWasDown_ = rightGripNow;
 			if (bowArrow_)
 				bowArrow_->visible = false;
@@ -1134,7 +1134,7 @@ public:
 			bowGrabbed_ = false;
 			bowPull_ = 0.0f;
 			bowGrabPullOffset_ = 0.0f;
-			bowHapticTimer_ = 0.0f;
+			bowHapticLastStep_ = 0;
 		}
 
 		if (!bowGrabbed_)
@@ -1170,7 +1170,7 @@ public:
 					// Remember where on the rod the hand grabbed so pulling works from middle/tip too.
 					bowGrabPullOffset_ = glm::dot(rightPos - nockRest, backDir);
 					bowPull_ = 0.0f;
-					bowHapticTimer_ = 0.0f;
+					bowHapticLastStep_ = 0;
 					fe::Log("[SuperShot] Bow GRABBED");
 					std::cout << "[SuperShot] Bow GRABBED offset=" << bowGrabPullOffset_ << std::endl;
 					xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.35f, 0.04f);
@@ -1192,16 +1192,22 @@ public:
 				StartBowDrawSound();
 			else
 				StopBowDrawSound();
-			bowHapticTimer_ -= dt;
-			if (bowHapticTimer_ <= 0.0f)
+			const float pullRatio = bowMaxPull_ > 0.0f ? (bowPull_ / bowMaxPull_) : 0.0f;
+			// One hard thud per pull step crossed, whether pulling back or letting up,
+			// so the number of clicks matches how far the string is drawn.
+			const int pullStep = static_cast<int>(std::floor(bowPull_ / bowHapticStep_));
+			if (pullStep != bowHapticLastStep_)
 			{
-				const float pullRatio = bowMaxPull_ > 0.0f ? (bowPull_ / bowMaxPull_) : 0.0f;
-				const float amp = 0.05f + 0.65f * pullRatio;
-				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, amp, 0.03f);
-				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.03f + 0.20f * pullRatio, 1);
-				// Faster pulses as pull increases.
-				bowHapticTimer_ = 0.09f - 0.05f * pullRatio;
+				bowHapticLastStep_ = pullStep;
+				const float thudAmp = 0.45f + 0.55f * pullRatio;
+				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, thudAmp, 0.035f);
 			}
+			else
+			{
+				// Otherwise keep the same continuous rumble as the left controller.
+				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.03f + 0.20f * pullRatio, 1.0f);
+			}
+			xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.03f + 0.20f * pullRatio, 1.0f);
 		}
 
 		bowRightGripWasDown_ = rightGripNow;
@@ -2186,7 +2192,8 @@ private:
 	float bowMinPullToFire_ = 0.06f;
 	float bowGrabRadius_ = 0.30f;
 	float bowRodLength_ = 0.55f;
-	float bowHapticTimer_ = 0.0f;
+	float bowHapticStep_ = 0.035f; // pull distance (m) between right-hand haptic thuds
+	int bowHapticLastStep_ = 0;
 	float arrowRadius_ = 0.025f;
 	float arrowLength_ = 0.35f;
 	float arrowMaxSpeed_ = 65.0f;
