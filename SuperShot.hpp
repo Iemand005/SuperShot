@@ -1119,9 +1119,8 @@ public:
 		if (bowGrabbed_ && (!rightPoseActive || !rightGripNow))
 		{
 			StopBowDrawSound();
-			{
-				audio_.play("bow_release", fe::Random::NextFloat(0.9f, 1.1f));
-			}
+			audio_.play("bow_release", fe::Random::NextFloat(0.9f, 1.1f));
+
 			if (bowPull_ >= bowMinPullToFire_)
 			{
 				fe::Log("[SuperShot] Bow shoot release (pull=" + std::to_string(bowPull_) + ")");
