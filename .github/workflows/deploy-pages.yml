@@ -1,144 +1,61 @@
-
-name: Build WebAssembly and deploy to GitHub Pages
+name: Build and deploy to GitHub Pages
 
 on:
   push:
     branches: [main]
     paths-ignore: ['**.md']
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
+  workflow_dispatch: # run this to pick up a new engine build
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
 
 env:
-  EMSDK_VERSION: 4.0.9
-
-  CCACHE_DIR: ${{ github.workspace }}/.ccache
-  CCACHE_MAXSIZE: 2G
-  CCACHE_COMPRESS: true
-  CCACHE_COMPILERCHECK: content
-  CCACHE_BASEDIR: ${{ github.workspace }}
+  EMSDK_VERSION: 4.0.9 # must match the engine
+  ENGINE_TAG: web-latest
+  WEB_REF: 852627807ac6a366958a8a280bb76813526bd910
 
 jobs:
-  build:
+  # One job for build and deploy, so only one runner has to start.
+  build-and-deploy:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 8
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Check out SuperShot
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           path: SuperShot
 
-      - name: Check out FenixEngine
-        uses: actions/checkout@v7
-        with:
-          repository: Iemand005/FenixEngine
-          path: FenixEngine
-
-      - name: Check out FenixWeb
-        uses: actions/checkout@v7
-        with:
-          repository: Iemand005/FenixWeb
-          path: FenixWeb
-
-      - name: Fetch engine dependencies
+      - name: Download prebuilt engine and web page
         run: |
-          git -C FenixEngine submodule update --init --depth 1 \
-            external/SDL \
-            external/glm \
-            external/imgui \
-            external/JoltPhysics \
-            external/miniaudio \
-            external/cgltf
+          curl -fsSL --retry 3 "https://github.com/Iemand005/FenixEngine/releases/download/$ENGINE_TAG/fenix-web.tar.gz" | tar -xz
+          test "$(cat FenixEngine/EMSDK_VERSION)" = "$EMSDK_VERSION" || { echo "::error::Engine was built with another Emscripten version"; exit 1; }
+          curl -fsSL --create-dirs -o _site/index.html \
+            "https://raw.githubusercontent.com/Iemand005/FenixWeb/$WEB_REF/docs/SuperShot/index.html"
 
-      - name: Recreate parent workspace files
-        run: |
-          echo 'include("${CMAKE_CURRENT_LIST_DIR}/FenixEngine/cmake/EmscriptenConfig.cmake")' > EmscriptenConfig.cmake
-          mkdir Assets
-
-      - name: Set up Emscripten
-        uses: emscripten-core/setup-emsdk@v16
+      - uses: emscripten-core/setup-emsdk@v16
         with:
           version: ${{ env.EMSDK_VERSION }}
           actions-cache-folder: emsdk-cache
 
-      - name: Install ccache
+      - name: Compile and link the game
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ccache
+          mkdir obj
+          ls SuperShot/*.cpp | xargs -P "$(nproc)" -I{} sh -c 'em++ @FenixEngine/compile.rsp -c "$1" -o "obj/$(basename "$1" .cpp).o"' _ {}
+          em++ obj/*.o @FenixEngine/link.rsp -o _site/SuperShot.js \
+            --preload-file SuperShot/resources@resources \
+            --preload-file SuperShot/Sounds@Sounds
 
-      - name: Restore compiler cache
-        uses: actions/cache@v6
-        with:
-          path: .ccache
-          key: ccache-${{ runner.os }}-${{ env.EMSDK_VERSION }}-${{ github.sha }}
-          restore-keys: |
-            ccache-${{ runner.os }}-${{ env.EMSDK_VERSION }}-
-
-      - name: Configure ccache
-        run: |
-          ccache --version
-          ccache -M 2G
-          ccache -z
-
-      - name: Configure
-        run: |
-          emcmake cmake -S SuperShot -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DFE_INCLUDE_WEBXR=ON \
-            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-
-      - name: Verify compiler cache configuration
-        run: |
-          ccache -p
-          grep -E 'CMAKE_(C|CXX)_COMPILER_LAUNCHER' build/CMakeCache.txt
-
-      - name: Build
-        run: cmake --build build --parallel
-
-      - name: Show compiler cache statistics
-        if: always()
-        run: |
-          echo "=== Ccache statistics ==="
-          ccache -s
-          echo "=== Cache directory ==="
-          du -sh "$CCACHE_DIR" || true
-
-      - name: Assemble the site
-        run: |
-          mkdir _site
-          cp build/SuperShot.js build/SuperShot.wasm build/SuperShot.data _site/
-          cp FenixWeb/docs/SuperShot/index.html _site/
-
-      - name: Upload Pages artifact
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
-  deploy:
-    needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-
-    runs-on: ubuntu-latest
-
-    permissions:
-      pages: write
-      id-token: write
-
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
+      - id: deployment
         uses: actions/deploy-pages@v5
