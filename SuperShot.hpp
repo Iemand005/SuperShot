@@ -95,10 +95,6 @@ public:
 			CreateBall();
 		ballKeyWasDown_ = spawnBallDown;
 
-		const bool glockTestDown = window->IsKeyDown(SDL_SCANCODE_G);
-		if (glockTestDown && !glockTestKeyWasDown_)
-			TriggerInspectionGunSlide(0);
-		glockTestKeyWasDown_ = glockTestDown;
 		const bool desertTestDown = window->IsKeyDown(SDL_SCANCODE_H);
 		if (desertTestDown && !desertTestKeyWasDown_)
 			TriggerInspectionGunSlide(1);
@@ -752,11 +748,11 @@ public:
 			return part;
 		};
 
-		const float slideLength = desertEagle ? 0.55f : 0.36f;
+		const float slideLength = desertEagle ? 0.62f : 0.36f;
 		const float slideWidth = desertEagle ? 0.13f : 0.10f;
 		const float slideHeight = desertEagle ? 0.105f : 0.075f;
-		const glm::vec3 slideRest(0.0f, desertEagle ? 0.065f : 0.055f,
-			desertEagle ? 0.03f : 0.02f);
+		const glm::vec3 slideRest(0.0f, desertEagle ? 0.055f : 0.055f,
+			desertEagle ? 0.09f : 0.02f);
 		const glm::vec3 slideColor = desertEagle
 			? glm::vec3(0.42f, 0.44f, 0.47f)
 			: glm::vec3(0.12f, 0.14f, 0.16f);
@@ -785,8 +781,8 @@ public:
 
 		const float frameWidth = desertEagle ? 0.12f : 0.09f;
 		const float frameHeight = desertEagle ? 0.09f : 0.075f;
-		const float frameLength = desertEagle ? 0.51f : 0.30f;
-		addGunPart("Frame", frameColor, {0.0f, desertEagle ? -0.035f : -0.025f, 0.02f},
+		const float frameLength = desertEagle ? 0.58f : 0.30f;
+		addGunPart("Frame", frameColor, {0.0f, desertEagle ? -0.035f : -0.025f, 0.09f},
 			{frameWidth, frameHeight, frameLength});
 
 		const float barrelLength = desertEagle ? 0.20f : 0.16f;
@@ -851,7 +847,7 @@ public:
 		}
 	}
 
-	// Two inspection models: a compact Glock 17 and a larger Desert Eagle.
+	// Desert Eagle inspection model.
 	void CreateGunInspection()
 	{
 		if (!scene)
@@ -860,8 +856,6 @@ public:
 		// Left of the spawn and a little in front, where the player can inspect them.
 		const glm::vec3 origin = playerSpawn + glm::vec3(-2.0f, 1.0f, -2.0f);
 		const glm::quat inspectionRotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-		CreateInspectionGun("InspectionGlock17", origin + glm::vec3(0.0f, 0.35f, 0.0f),
-			inspectionRotation, false, 0);
 		CreateInspectionGun("InspectionDesertEagle", origin + glm::vec3(0.0f, -0.20f, 0.0f),
 			inspectionRotation, true, 1);
 
@@ -878,11 +872,9 @@ public:
 			bullet->SetOrientation(inspectionRotation);
 		}
 
-		// Matching display magazines: straight 9 mm and larger curved .50 AE.
-		CreateInspectionMagazine("InspectionGlockMagazine",
+		// Compact display magazine.
+		CreateInspectionMagazine("InspectionMagazine",
 			origin + glm::vec3(0.45f, 0.05f, 0.45f), inspectionRotation, false);
-		CreateInspectionMagazine("InspectionDesertEagleMagazine",
-			origin + glm::vec3(0.45f, -0.50f, 0.45f), inspectionRotation, true);
 	}
 
 	std::shared_ptr<fe::Object> AddRangeBlock(const char* name, glm::vec3 color,
@@ -2330,7 +2322,7 @@ public:
 		fe::EditableGame::DrawDebugUI();
 
 		ImGui::Begin("SuperFlight");
-		ImGui::Text("Gun inspection test fire: G = Glock 17 slide, H = Desert Eagle slide");
+		ImGui::Text("Gun inspection test fire: H = Desert Eagle slide");
 
 		if (ImGui::CollapsingHeader("Terrain"))
 		{
@@ -2457,7 +2449,6 @@ private:
 	glm::vec3 bowlCenter_{0.0f, 0.0f, 8.4f};
 	size_t ballsSpawned_ = 0;
 	bool ballKeyWasDown_ = false;
-	bool glockTestKeyWasDown_ = false;
 	bool desertTestKeyWasDown_ = false;
 
 	const glm::vec3 playerSpawn{0.0f, 33.0f, 10.0f};
