@@ -95,6 +95,10 @@ public:
 			CreateBall();
 		ballKeyWasDown_ = spawnBallDown;
 
+		const bool glockTestDown = window->IsKeyDown(SDL_SCANCODE_G);
+		if (glockTestDown && !glockTestKeyWasDown_)
+			TriggerInspectionGunSlide(0);
+		glockTestKeyWasDown_ = glockTestDown;
 		const bool desertTestDown = window->IsKeyDown(SDL_SCANCODE_H);
 		if (desertTestDown && !desertTestKeyWasDown_)
 			TriggerInspectionGunSlide(1);
@@ -847,7 +851,7 @@ public:
 		}
 	}
 
-	// Desert Eagle inspection model.
+	// Two inspection models: a compact Glock 17 and a larger Desert Eagle.
 	void CreateGunInspection()
 	{
 		if (!scene)
@@ -856,6 +860,8 @@ public:
 		// Left of the spawn and a little in front, where the player can inspect them.
 		const glm::vec3 origin = playerSpawn + glm::vec3(-2.0f, 1.0f, -2.0f);
 		const glm::quat inspectionRotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		CreateInspectionGun("InspectionGlock17", origin + glm::vec3(0.0f, 0.35f, 0.0f),
+			inspectionRotation, false, 0);
 		CreateInspectionGun("InspectionDesertEagle", origin + glm::vec3(0.0f, -0.20f, 0.0f),
 			inspectionRotation, true, 1);
 
@@ -872,9 +878,11 @@ public:
 			bullet->SetOrientation(inspectionRotation);
 		}
 
-		// Compact display magazine.
-		CreateInspectionMagazine("InspectionMagazine",
+		// Matching display magazines: straight 9 mm and larger curved .50 AE.
+		CreateInspectionMagazine("InspectionGlockMagazine",
 			origin + glm::vec3(0.45f, 0.05f, 0.45f), inspectionRotation, false);
+		CreateInspectionMagazine("InspectionDesertEagleMagazine",
+			origin + glm::vec3(0.45f, -0.50f, 0.45f), inspectionRotation, true);
 	}
 
 	std::shared_ptr<fe::Object> AddRangeBlock(const char* name, glm::vec3 color,
@@ -2322,7 +2330,7 @@ public:
 		fe::EditableGame::DrawDebugUI();
 
 		ImGui::Begin("SuperFlight");
-		ImGui::Text("Gun inspection test fire: H = Desert Eagle slide");
+		ImGui::Text("Gun inspection test fire: G = Glock 17 slide, H = Desert Eagle slide");
 
 		if (ImGui::CollapsingHeader("Terrain"))
 		{
@@ -2449,6 +2457,7 @@ private:
 	glm::vec3 bowlCenter_{0.0f, 0.0f, 8.4f};
 	size_t ballsSpawned_ = 0;
 	bool ballKeyWasDown_ = false;
+	bool glockTestKeyWasDown_ = false;
 	bool desertTestKeyWasDown_ = false;
 
 	const glm::vec3 playerSpawn{0.0f, 33.0f, 10.0f};
