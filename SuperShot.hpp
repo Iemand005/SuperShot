@@ -1650,9 +1650,13 @@ public:
 			const float rawPull = glm::dot(rightPos - nockRest, backDir) - bowGrabPullOffset_;
 			bowPull_ = std::clamp(rawPull, 0.0f, bowMaxPull_);
 			const float pullRatio = bowMaxPull_ > 0.0f ? (bowPull_ / bowMaxPull_) : 0.0f;
+			// Stretch sound only starts once the draw reaches the fireable threshold.
+			if (bowPull_ >= bowMinPullToFire_)
+				StartBowDrawSound();
+			else
+				StopBowDrawSound();
 			if (bowPull_ > 0.0f)
 			{
-				StartBowDrawSound();
 				// One hard thud per pull step crossed, whether pulling back or letting up,
 				// so the number of clicks matches how far the string is drawn.
 				const int pullStep = static_cast<int>(std::floor(bowPull_ / bowHapticStep_));
@@ -1675,8 +1679,7 @@ public:
 			}
 			else
 			{
-				// No pull: stop draw sound and do not emit continuous haptics.
-				StopBowDrawSound();
+				// No pull: do not emit continuous haptics.
 				bowHapticLastStep_ = 0;
 			}
 		}
