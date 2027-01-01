@@ -22,3 +22,5 @@ ebxr w mimmersive like AR mode.
 Mobile AI i mean AR? like with arkit can browsers do that on ios probably is it with webxr I odnt know ill have to dig itnto that
 
 touching on ewb causese press event but toh hand press is diffeent differenetiate between
+
+arrows should rotate and point int the direction they're flying
