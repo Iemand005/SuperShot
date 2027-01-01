@@ -86,14 +86,9 @@ public:
 		const float dt = static_cast<float>(fpsCounter.deltaTime);
 		auto *window = getWindow<fe::SDLWindow>();
 
-		// Keyboard controls re-enabled: WASD moves the player (Space up,
-		// LeftShift down, LeftCtrl sprint). Mouse look is unaffected.
+		// Keyboard controls re-enabled: WASD moves the player (LeftCtrl sprint).
+		// Mouse look is unaffected.
 		WalkingUpdate(window, dt);
-
-		const bool spawnBallDown = window->IsKeyDown(SDL_SCANCODE_B);
-		if (spawnBallDown && !ballKeyWasDown_)
-			CreateBall();
-		ballKeyWasDown_ = spawnBallDown;
 
 		const bool desertTestDown = window->IsKeyDown(SDL_SCANCODE_H);
 		if (desertTestDown && !desertTestKeyWasDown_)
@@ -260,27 +255,6 @@ public:
 		return object;
 	}
 
-	std::shared_ptr<fe::Object> AddSphere(const char *name, glm::vec3 color, glm::vec3 position)
-	{
-		auto object = std::make_shared<fe::Object>(fe::Primitives::GenerateSphere(ballRadius_, 24, 16));
-		object->name = name;
-		object->color = color;
-		object->state.position = position;
-		object->isStatic = false;
-		if (auto *physics = GetPhysicsFactory())
-		{
-			auto body = physics->CreateSphereObject(ballRadius_, true);
-			if (body)
-			{
-				body->SetPosition(position);
-				body->SetLinearVelocity(glm::vec3(0.0f));
-				body->SetAngularVelocity(glm::vec3(0.0f));
-			}
-			object->SetPhysicsObject(std::move(body));
-		}
-		scene->AddObject(object);
-		return object;
-	}
 
 	std::shared_ptr<fe::Object> CreateBowl()
 	{
@@ -1101,39 +1075,9 @@ public:
 		CreateFloor();
 	}
 	
-	std::shared_ptr<fe::Object> SpawnBallInBowl(const char *name, glm::vec3 color)
-	{
-		// Spawn just above the bowl floor, with a small spiral offset so repeated
-		// presses do not stack balls at exactly the same position.
-		const float angle = static_cast<float>(ballsSpawned_++) * 2.39996f;
-		const glm::vec3 jitter(std::cos(angle) * 0.09f, 0.0f, std::sin(angle) * 0.09f);
-		const glm::vec3 position = bowlCenter_ + glm::vec3(0.0f, 0.05f + ballRadius_ + 0.08f, 0.0f) + jitter;
-		auto sphere = AddSphere(name, color, position);
-		grabbable_.push_back(sphere);
-		return sphere;
-	}
 
-	void CreateBall()
-	{
-		ball_ = SpawnBallInBowl("XRBall", {0.95f, 0.85f, 0.2f});
-	}
 
-	void HandleXRInputs()
-	{
-		auto &xr = GetOpenXR();
-		if (xr.ConsumeButtonPress(fe::xr::OpenXR::Button::X))
-			SpawnSphere();
 
-		// A on the right controller jumps, same as Space on desktop.
-		if (player && xr.IsButtonHeld(fe::xr::OpenXR::Button::A))
-			player->Move(fe::Direction::Up, camera.get());
-	}
-
-	void SpawnSphere()
-	{
-		SpawnBallInBowl("XRSphere", {0.3f, 0.85f, 0.45f});
-		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.5f, 0.08f);
-	}
 
 	static fe::xr::OpenXR::Hand XRHand(size_t index)
 	{
@@ -2091,11 +2035,7 @@ public:
 		// Floating: no terrain and no physics character, so gravity never
 		// pulls the player down and the camera stays put inside the tunnel.
 		player->gravityEnabled = false;
-		player->jumpSpeed = 7.07f;
 		player->moveSpeed = walkSpeed;
-		// The table that used to define the bowl position is gone with the
-		// terrain, so spawn balls just in front of the player instead.
-		bowlCenter_ = playerSpawn + glm::vec3(0.0f, 1.2f, -2.0f);
 		ApplyVREyeHeight();
 		SyncCameraToPlayer();
 	}
@@ -2105,7 +2045,8 @@ public:
 		const float centerOffset = player && player->physicsCharacter
 			? player->physicsCharacter->GetCenterOffset()
 			: playerHeight * 0.5f;
-		positionOffset.y = playerHeight - centerOffset;
+		// Lower the VR head so the player doesn't feel too high off the ground.
+		positionOffset.y = (playerHeight - centerOffset) - 0.35f;
 	}
 
 	void UpdateLoadedChunks()
@@ -2127,8 +2068,7 @@ public:
 		player->moveSpeed = window->IsKeyDown(SDL_SCANCODE_LCTRL) ? sprintSpeed : walkSpeed;
 		const std::pair<SDL_Scancode, fe::Direction> moves[] = {
 			{SDL_SCANCODE_W, fe::Direction::Forwards}, {SDL_SCANCODE_S, fe::Direction::Backwards},
-			{SDL_SCANCODE_A, fe::Direction::Left}, {SDL_SCANCODE_D, fe::Direction::Right},
-			{SDL_SCANCODE_SPACE, fe::Direction::Up}, {SDL_SCANCODE_LSHIFT, fe::Direction::Down}};
+			{SDL_SCANCODE_A, fe::Direction::Left}, {SDL_SCANCODE_D, fe::Direction::Right}};
 		for (const auto &move : moves)
 			if (window->IsKeyDown(move.first))
 				player->Move(move.second, camera.get());
@@ -2333,7 +2273,7 @@ public:
 		if (ImGui::CollapsingHeader("Player"))
 		{
 			ImGui::SliderFloat("VR Eye Height", &playerHeight, 1.0f, 2.2f, "%.2f m");
-			ImGui::Text("VR origin offset: %.2f m", positionOffset.y);
+			ImGui::Text("VR origin offset: %.2f m (includes -0.35 m head drop)", positionOffset.y);
 		}
 		if (ImGui::CollapsingHeader("Tunnel"))
 		{
@@ -2445,10 +2385,6 @@ private:
 	std::vector<TablePart> tableParts_;
 	float tableFloorY_ = -1.0f;
 	static constexpr float tableTopSurfaceY = 0.84f + 0.12f;
-	std::shared_ptr<fe::Object> bowl_;
-	glm::vec3 bowlCenter_{0.0f, 0.0f, 8.4f};
-	size_t ballsSpawned_ = 0;
-	bool ballKeyWasDown_ = false;
 	bool desertTestKeyWasDown_ = false;
 
 	const glm::vec3 playerSpawn{0.0f, 33.0f, 10.0f};
@@ -2472,7 +2408,6 @@ private:
 
 	HandRig hands_[2];
 	std::vector<std::shared_ptr<fe::Object>> handJointCubes_;
-	std::shared_ptr<fe::Object> ball_;
 	std::vector<std::shared_ptr<fe::Object>> grabbable_;
 	float ballRadius_ = 0.25f;
 	std::shared_ptr<fe::Object> grabbed_;
