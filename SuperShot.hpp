@@ -114,6 +114,9 @@ public:
 		SetupWorld();
 		InitSoundEffects();
 		LoadHandModel();
+		// Touch generates synthetic mouse events by default; handle finger events directly
+		// so a tap/drag on mobile only drives one charge gesture.
+		SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
 		window->StartMouseCapture();
 	}
 
@@ -134,7 +137,8 @@ public:
 	void UpdateXR(float dt) override { TickGame(dt); }
 
 	void TickGame(float dt) {
-		UpdateControllerCubes(dt);
+		if (GetOpenXR().IsSessionRunning()) UpdateControllerCubes(dt);
+		else UpdateScreenBow(dt);
 		UpdateInspectionGunSlides(dt);
 		UpdateProjectilesAndTargets(dt);
 		RespawnIfFell();
@@ -1118,6 +1122,82 @@ public:
 		}
 	}
 
+	void BeginScreenCharge(bool touch) {
+		if (GetOpenXR().IsSessionRunning() || screenChargeActive_) return;
+		screenChargeActive_ = true;
+		screenChargeTouch_ = touch;
+		screenChargeTime_ = 0.0f;
+		screenPull_ = 0.0f;
+	}
+
+	void CancelScreenCharge() {
+		if (!screenChargeActive_) return;
+		screenChargeActive_ = false;
+		screenChargeTime_ = 0.0f;
+		screenPull_ = 0.0f;
+		StopBowDrawSound();
+	}
+
+	void ReleaseScreenCharge() {
+		if (!screenChargeActive_) return;
+		const float chargeRatio = std::clamp(screenChargeTime_ / screenChargeDuration_, 0.0f, 1.0f);
+		screenChargeActive_ = false;
+		screenChargeTime_ = 0.0f;
+		screenPull_ = 0.0f;
+		StopBowDrawSound();
+		// Even a quick tap fires a weak arrow; holding charges up to full power.
+		FireDesktopArrow(std::max(0.12f, chargeRatio));
+	}
+
+	void UpdateScreenBow(float dt) {
+		if (!bowRod_ || !camera) return;
+		if (screenChargeActive_) {
+			screenChargeTime_ += std::max(0.0f, dt);
+			screenPull_ = std::clamp(screenChargeTime_ / screenChargeDuration_, 0.0f, 1.0f) * bowMaxPull_;
+		} else {
+			screenChargeTime_ = 0.0f;
+			screenPull_ = 0.0f;
+		}
+		if (screenChargeActive_ && screenPull_ >= bowMinPullToFire_) StartBowDrawSound();
+		else StopBowDrawSound();
+
+		// Orient the bow so its local +Z points along the camera's aim and +Y is screen up.
+		const glm::vec3 forwardDir = glm::normalize(camera->front);
+		glm::vec3 rightDir = glm::cross(forwardDir, glm::vec3(0.0f, 1.0f, 0.0f));
+		if (glm::length(rightDir) < 1e-4f) rightDir = glm::cross(forwardDir, camera->up);
+		rightDir = glm::normalize(rightDir);
+		const glm::vec3 upDir = glm::normalize(glm::cross(rightDir, forwardDir));
+		const glm::quat screenAimRot = glm::quat(glm::mat3(-rightDir, upDir, forwardDir));
+		const glm::vec3 backDir = -forwardDir;
+		const glm::vec3 bowCenter = camera->GetPos() + forwardDir * 0.55f + rightDir * 0.16f - upDir * 0.16f;
+		const glm::vec3 nockRest = bowCenter - forwardDir * 0.045f;
+		const glm::vec3 arrowRestPos = nockRest + forwardDir * (arrowLength_ * 0.5f);
+		constexpr float bowCurve = -0.045f;
+
+		bowRod_->SetPosition(bowCenter);
+		bowRod_->SetOrientation(screenAimRot);
+		bowRod_->SetScale(glm::vec3(1.0f));
+		bowRod_->visible = true;
+		if (bowGrip_) bowGrip_->SetScale(glm::vec3(0.05f, 0.12f, 0.045f));
+
+		const float halfLength = bowRodLength_ * 0.5f;
+		const glm::vec3 nockLocal(0.0f, 0.0f, bowCurve - screenPull_);
+		for (int s = 0; s < 2; ++s) {
+			const float y = (s == 0 ? 1.0f : -1.0f) * halfLength;
+			const glm::vec3 mid(0.0f, y * 0.5f, bowCurve * 0.25f), tip(0.0f, y, bowCurve);
+			SetSegment(bowLimbParts_[s * 2], glm::vec3(0.0f), mid, 0.022f);
+			SetSegment(bowLimbParts_[s * 2 + 1], mid, tip, 0.022f);
+			SetSegment(bowStringParts_[s], tip, nockLocal, 0.006f);
+		}
+
+		if (bowArrow_) {
+			bowArrow_->SetPosition(arrowRestPos + backDir * screenPull_);
+			bowArrow_->SetOrientation(screenAimRot);
+			bowArrow_->SetScale(glm::vec3(1.0f));
+			bowArrow_->visible = true;
+		}
+	}
+
 	bool SweepArrowTarget(const ArrowShot& arrow, const TargetState& target, float& hitT, glm::vec3& hitLocal) const {
 		if (!arrow.object || !target.object || target.object->meshes.empty()) return false;
 		const glm::vec3 localTip(0.0f, 0.0f, arrowLength_ * 0.5f);
@@ -1192,10 +1272,10 @@ public:
 		xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.2f, 0.03f);
 	}
 
-	void FireDesktopArrow() {
+	void FireDesktopArrow(float power = 1.0f) {
 		if (!camera) return;
 		StopBowDrawSound();
-		FireArrow(camera->GetPos() + camera->front * 0.5f, camera->front, 1.0f);
+		FireArrow(camera->GetPos() + camera->front * 0.5f, camera->front, power);
 	}
 
 	void FireArrow(const glm::vec3& spawnPos, const glm::vec3& dir, float pullRatio) {
@@ -1483,36 +1563,57 @@ public:
 	void ProcessInput() {
 		SDL_Event event;
 		auto* window = getWindow<fe::SDLWindow>();
-		auto look = [&](float dx, float dy) {
-			camera->yaw += dx * 0.1f;
-			camera->pitch -= dy * 0.1f;
+		auto look = [&](float dx, float dy, float sensitivity) {
+			camera->yaw += dx * sensitivity;
+			camera->pitch = std::clamp(camera->pitch - dy * sensitivity, -89.0f, 89.0f);
 			camera->UpdateDirection();
-			camera->pitch = std::clamp(camera->pitch, -89.0f, 89.0f);
 		};
 		while (window->PollSDLEvent(&event)) {
 			ImGui_ImplSDL3_ProcessEvent(&event);
 			const bool uiCaptures = ImGui::GetIO().WantCaptureMouse;
+			const bool xrRunning = GetOpenXR().IsSessionRunning();
+			if (xrRunning && screenChargeActive_) CancelScreenCharge();
 			switch (event.type) {
 			case SDL_EVENT_QUIT: window->PrepareClose(); break;
 			case SDL_EVENT_MOUSE_BUTTON_DOWN:
-				if (event.button.which != SDL_TOUCH_MOUSEID && event.button.button == SDL_BUTTON_LEFT && !uiCaptures) {
+				if (!xrRunning && event.button.which != SDL_TOUCH_MOUSEID && event.button.button == SDL_BUTTON_LEFT && !uiCaptures) {
 					if (!window->IsCapturingMouse()) window->StartMouseCapture();
-					else FireDesktopArrow();
+					if (!touchActive_) BeginScreenCharge(false);
+				}
+				break;
+			case SDL_EVENT_MOUSE_BUTTON_UP:
+				if (!xrRunning && event.button.which != SDL_TOUCH_MOUSEID && event.button.button == SDL_BUTTON_LEFT && !uiCaptures) {
+					if (screenChargeActive_ && !screenChargeTouch_) ReleaseScreenCharge();
 				}
 				break;
 			case SDL_EVENT_WINDOW_RESIZED:
 			case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: Redraw(); break;
 			case SDL_EVENT_MOUSE_MOTION:
-				if (event.motion.which != SDL_TOUCH_MOUSEID && window->IsCapturingMouse()) look(static_cast<float>(event.motion.xrel), static_cast<float>(event.motion.yrel));
+				if (!xrRunning && event.motion.which != SDL_TOUCH_MOUSEID && window->IsCapturingMouse())
+					look(static_cast<float>(event.motion.xrel), static_cast<float>(event.motion.yrel), 0.1f);
 				break;
 			case SDL_EVENT_FINGER_DOWN:
-				if (event.tfinger.fingerID == 0 && !uiCaptures && !window->IsCapturingMouse()) window->StartMouseCapture();
+				if (!xrRunning && !uiCaptures && !touchActive_) {
+					touchActive_ = true;
+					touchFingerId_ = event.tfinger.fingerID;
+					BeginScreenCharge(true);
+				}
 				break;
 			case SDL_EVENT_FINGER_MOTION:
-				if (event.tfinger.fingerID == 0 && window->IsCapturingMouse()) look(event.tfinger.dx * window->width, event.tfinger.dy * window->height);
+				if (!xrRunning && touchActive_ && event.tfinger.fingerID == touchFingerId_)
+					look(event.tfinger.dx * window->width, event.tfinger.dy * window->height, 0.18f);
 				break;
 			case SDL_EVENT_FINGER_UP:
-				if (event.tfinger.fingerID == 0 && !uiCaptures) window->StopMouseCapture();
+			case SDL_EVENT_FINGER_CANCELED:
+				if (touchActive_ && event.tfinger.fingerID == touchFingerId_) {
+					touchActive_ = false;
+					if (!xrRunning && event.type == SDL_EVENT_FINGER_UP && !uiCaptures && screenChargeActive_) ReleaseScreenCharge();
+					else CancelScreenCharge();
+				}
+				break;
+			case SDL_EVENT_WINDOW_FOCUS_LOST:
+				touchActive_ = false;
+				CancelScreenCharge();
 				break;
 			case SDL_EVENT_KEY_DOWN:
 				switch (event.key.key) {
@@ -1526,7 +1627,10 @@ public:
 			default: break;
 			}
 		}
-		if (window->IsKeyDown(SDL_SCANCODE_ESCAPE) || ImGui::GetIO().WantCaptureMouse) window->StopMouseCapture();
+		if (window->IsKeyDown(SDL_SCANCODE_ESCAPE) || ImGui::GetIO().WantCaptureMouse) {
+			CancelScreenCharge();
+			window->StopMouseCapture();
+		}
 	}
 
 	void initUI() override {}
@@ -1536,11 +1640,42 @@ public:
 	void drawUI() override {
 		const bool showXR = IsInstanceValid();
 		const bool hasHandModel = (handModels_[0] && handModels_[0]->IsLoaded()) || (handModels_[1] && handModels_[1]->IsLoaded());
-		if (!showDebugUI && !showXR && !hasHandModel) return;
+		const bool screenMode = !GetOpenXR().IsSessionRunning();
+		if (!showDebugUI && !showXR && !hasHandModel && !screenMode) return;
 		BeginFrame();
+		if (screenMode) DrawScreenHUD();
 		if (showXR) DrawXRUI();
 		if (showDebugUI) DrawDebugUI();
 		EndFrame();
+	}
+
+	void DrawScreenHUD() {
+		const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+		ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+		ImGui::SetNextWindowSize(displaySize);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+		ImGui::Begin("ScreenHUD", nullptr,
+			ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+			ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings);
+		const ImVec2 center = displaySize * 0.5f;
+		auto* drawList = ImGui::GetWindowDrawList();
+		drawList->AddCircle(center, 3.0f, IM_COL32(255, 255, 255, 190), 12, 1.5f);
+		if (screenChargeActive_) {
+			const float ratio = std::clamp(screenChargeTime_ / screenChargeDuration_, 0.0f, 1.0f);
+			constexpr float pi = 3.14159265359f;
+			constexpr int segments = 32;
+			const int litSegments = static_cast<int>(std::round(ratio * segments));
+			const float radius = 18.0f;
+			const ImU32 color = IM_COL32(255, static_cast<int>(160.0f + 80.0f * ratio), 80, 230);
+			for (int i = 0; i < litSegments; ++i) {
+				const float a0 = -0.5f * pi + 2.0f * pi * static_cast<float>(i) / segments;
+				const float a1 = -0.5f * pi + 2.0f * pi * static_cast<float>(i + 1) / segments;
+				drawList->AddLine(center + ImVec2(std::cos(a0), std::sin(a0)) * radius,
+					center + ImVec2(std::cos(a1), std::sin(a1)) * radius, color, 3.0f);
+			}
+		}
+		ImGui::End();
+		ImGui::PopStyleVar();
 	}
 
 	void DrawXRUI() {
@@ -1664,6 +1799,10 @@ private:
 	float bowPull_ = 0.0f, bowGrabPullOffset_ = 0.0f, bowMaxPull_ = 0.35f, bowMinPullToFire_ = 0.06f;
 	float bowGrabRadius_ = 0.30f, bowRodLength_ = 0.55f, bowHapticStep_ = 0.035f;
 	int bowHapticLastStep_ = 0;
+
+	bool screenChargeActive_ = false, screenChargeTouch_ = false, touchActive_ = false;
+	SDL_FingerID touchFingerId_ = 0;
+	float screenChargeTime_ = 0.0f, screenPull_ = 0.0f, screenChargeDuration_ = 0.85f;
 
 	float arrowRadius_ = 0.012f, arrowLength_ = 0.35f, arrowMaxSpeed_ = 65.0f, arrowLifeSeconds_ = 8.0f;
 	float fadeDuration_ = 1.5f, gravityStrength_ = 20.0f, arrowMass_ = 0.15f, targetMass_ = 1.0f, momentumTransfer_ = 0.85f;
