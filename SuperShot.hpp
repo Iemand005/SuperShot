@@ -1371,7 +1371,7 @@ public:
 			{
 				hand.scale = std::min(hand.scale + 0.2f * dt, 1.35f);
 				if (!hand.touching)
-					xr.TriggerHaptic(XRHand(i), 0.7f, 0.08f);
+					xr.TriggerHaptic(XRHand(i), 0.25f, 0.05f);
 			}
 			else if (!hit)
 			{
@@ -1529,14 +1529,20 @@ public:
 
 			if (bowPull_ >= bowMinPullToFire_)
 			{
+				const float releasePullRatio = bowMaxPull_ > 0.0f ? (bowPull_ / bowMaxPull_) : 0.0f;
 				fe::Log("[SuperShot] Bow shoot release (pull=" + std::to_string(bowPull_) + ")");
 				std::cout << "[SuperShot] Bow shoot release pull=" << bowPull_ << std::endl;
-				FireArrow(arrowRestPos + backDir * bowPull_, forwardDir, bowPull_ / bowMaxPull_);
+				FireArrow(arrowRestPos + backDir * bowPull_, forwardDir, releasePullRatio);
+				// A short "thump" on release to sell the string/arrow launch.
+				const float thump = 0.35f + 0.65f * releasePullRatio;
+				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, thump, 0.09f);
+				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.15f + 0.25f * releasePullRatio, 0.06f);
 			}
 			else
 			{
 				fe::Log("[SuperShot] Bow released without firing (pull too small)");
 				std::cout << "[SuperShot] Bow released without firing pull=" << bowPull_ << std::endl;
+				// Released without drawing/firing: no lingering haptic effect.
 			}
 			bowGrabbed_ = false;
 			bowPull_ = 0.0f;
@@ -1580,8 +1586,8 @@ public:
 					bowHapticLastStep_ = 0;
 					fe::Log("[SuperShot] Bow GRABBED");
 					std::cout << "[SuperShot] Bow GRABBED offset=" << bowGrabPullOffset_ << std::endl;
-					xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.35f, 0.04f);
-					xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.2f, 0.03f);
+					xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.18f, 0.04f);
+					xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.12f, 0.03f);
 				}
 				else if (rightGripPressed)
 				{
@@ -1595,26 +1601,36 @@ public:
 			// Pull by moving the right hand toward the player along the rod axis.
 			const float rawPull = glm::dot(rightPos - nockRest, backDir) - bowGrabPullOffset_;
 			bowPull_ = std::clamp(rawPull, 0.0f, bowMaxPull_);
-			if (bowPull_ > 0.0f)
-				StartBowDrawSound();
-			else
-				StopBowDrawSound();
 			const float pullRatio = bowMaxPull_ > 0.0f ? (bowPull_ / bowMaxPull_) : 0.0f;
-			// One hard thud per pull step crossed, whether pulling back or letting up,
-			// so the number of clicks matches how far the string is drawn.
-			const int pullStep = static_cast<int>(std::floor(bowPull_ / bowHapticStep_));
-			if (pullStep != bowHapticLastStep_)
+			if (bowPull_ > 0.0f)
 			{
-				bowHapticLastStep_ = pullStep;
-				const float thudAmp = 0.45f + 0.55f * pullRatio;
-				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, thudAmp, 0.035f);
+				StartBowDrawSound();
+				// One hard thud per pull step crossed, whether pulling back or letting up,
+				// so the number of clicks matches how far the string is drawn.
+				const int pullStep = static_cast<int>(std::floor(bowPull_ / bowHapticStep_));
+				if (pullStep != bowHapticLastStep_)
+				{
+					bowHapticLastStep_ = pullStep;
+					// Threshold thuds: stronger as pull increases.
+					const float thudAmp = 0.35f + 0.65f * pullRatio * pullRatio;
+					xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, thudAmp, 0.04f);
+					xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.08f + 0.12f * pullRatio, 0.03f);
+				}
+				else
+				{
+					// Light continuous tension feedback, intensifying with pull.
+					// Right hand toned down; left hand keeps a supporting feel.
+					const float tension = pullRatio * pullRatio;
+					xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.01f + 0.10f * tension, 1.0f);
+					xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.02f + 0.18f * tension, 1.0f);
+				}
 			}
 			else
 			{
-				// Otherwise keep the same continuous rumble as the left controller.
-				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.03f + 0.20f * pullRatio, 1.0f);
+				// No pull: stop draw sound and do not emit continuous haptics.
+				StopBowDrawSound();
+				bowHapticLastStep_ = 0;
 			}
-			xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.03f + 0.20f * pullRatio, 1.0f);
 		}
 
 		bowRightGripWasDown_ = rightGripNow;
@@ -2084,6 +2100,10 @@ public:
 			}
 			arrow.velocity += gravity * dt;
 			arrow.object->SetPosition(arrow.prevPos + arrow.velocity * dt);
+			// Point the arrow in its direction of travel so it flies tip-first.
+			const float speed = glm::length(arrow.velocity);
+			if (speed > 0.05f)
+				arrow.object->SetOrientation(RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), arrow.velocity / speed));
 			if (arrow.fading)
 				arrow.alpha = AdvanceFade(true, arrow.fadeRemaining, dt);
 			SetObjectAlpha(*arrow.object, arrow.alpha);
