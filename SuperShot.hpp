@@ -38,6 +38,21 @@ class SuperFlight : public fe::EditableGame
 	struct ArrowShot;
 	struct TargetState;
 
+	enum class TargetZone
+	{
+		OuterRing,
+		MiddleRing,
+		InnerCircle
+	};
+
+	struct TargetZoneInfo
+	{
+		TargetZone zone;
+		float innerRadius;
+		float outerRadius;
+		size_t meshIndex;
+	};
+
 public:
 	explicit SuperFlight(fe::XRGameOptions options) : fe::EditableGame(options)
 	{
@@ -483,52 +498,108 @@ public:
 		return fe::Mesh<>(std::move(vertices), std::move(indices));
 	}
 
-	fe::Mesh<> MakeOctagonalTargetMesh() const
+	static fe::ImageData MakeSolidColorImage(const glm::vec3& color)
 	{
-		constexpr int sides = 8;
+		fe::ImageData image;
+		image.width = 1;
+		image.height = 1;
+		image.channels = 4;
+		auto toByte = [](float value) {
+			return static_cast<unsigned char>(std::lround(glm::clamp(value, 0.0f, 1.0f) * 255.0f));
+		};
+		image.pixels = {toByte(color.r), toByte(color.g), toByte(color.b), 255};
+		return image;
+	}
+
+	fe::Mesh<> MakeTargetRegionMesh(float innerRadius, float outerRadius, bool includeSideWalls) const
+	{
+		constexpr int sides = 32;
 		constexpr float pi = 3.14159265359f;
 		const float halfThickness = targetThickness_ * 0.5f;
+		innerRadius = glm::clamp(innerRadius, 0.0f, outerRadius);
 		std::vector<fe::Vertex> vertices;
 		std::vector<unsigned int> indices;
-		auto addCapRing = [&](float z, float normalZ) {
+
+		auto addCapRing = [&](float radius, float z, float normalZ) {
 			const unsigned int start = static_cast<unsigned int>(vertices.size());
 			for (int i = 0; i < sides; ++i)
 			{
-				const float angle = 2.0f * pi * (static_cast<float>(i) + 0.5f) / sides;
-				const float x = targetRadius_ * std::cos(angle);
-				const float y = targetRadius_ * std::sin(angle);
+				const float angle = 2.0f * pi * static_cast<float>(i) / sides;
+				const float x = radius * std::cos(angle);
+				const float y = radius * std::sin(angle);
 				vertices.emplace_back(x, y, z, 0.0f, 0.0f, normalZ,
 					0.5f + 0.5f * x / targetRadius_, 0.5f + 0.5f * y / targetRadius_);
 			}
 			return start;
 		};
-		const unsigned int frontCap = addCapRing(halfThickness, 1.0f);
-		const unsigned int backCap = addCapRing(-halfThickness, -1.0f);
-		const unsigned int frontCenter = static_cast<unsigned int>(vertices.size());
-		vertices.emplace_back(0.0f, 0.0f, halfThickness, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f);
-		const unsigned int backCenter = static_cast<unsigned int>(vertices.size());
-		vertices.emplace_back(0.0f, 0.0f, -halfThickness, 0.0f, 0.0f, -1.0f, 0.5f, 0.5f);
-		auto addSideRing = [&](float z) {
+		auto addSideRing = [&](float radius, float z) {
 			const unsigned int start = static_cast<unsigned int>(vertices.size());
 			for (int i = 0; i < sides; ++i)
 			{
-				const float angle = 2.0f * pi * (static_cast<float>(i) + 0.5f) / sides;
+				const float angle = 2.0f * pi * static_cast<float>(i) / sides;
 				const float c = std::cos(angle);
 				const float s = std::sin(angle);
-				vertices.emplace_back(targetRadius_ * c, targetRadius_ * s, z,
+				vertices.emplace_back(radius * c, radius * s, z,
 					c, s, 0.0f, static_cast<float>(i) / sides, z > 0.0f ? 1.0f : 0.0f);
 			}
 			return start;
 		};
-		const unsigned int frontSide = addSideRing(halfThickness);
-		const unsigned int backSide = addSideRing(-halfThickness);
+
+		if (innerRadius <= 1e-6f)
+		{
+			const unsigned int frontCap = addCapRing(outerRadius, halfThickness, 1.0f);
+			const unsigned int backCap = addCapRing(outerRadius, -halfThickness, -1.0f);
+			const unsigned int frontCenter = static_cast<unsigned int>(vertices.size());
+			vertices.emplace_back(0.0f, 0.0f, halfThickness, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f);
+			const unsigned int backCenter = static_cast<unsigned int>(vertices.size());
+			vertices.emplace_back(0.0f, 0.0f, -halfThickness, 0.0f, 0.0f, -1.0f, 0.5f, 0.5f);
+			unsigned int frontSide = 0;
+			unsigned int backSide = 0;
+			if (includeSideWalls)
+			{
+				frontSide = addSideRing(outerRadius, halfThickness);
+				backSide = addSideRing(outerRadius, -halfThickness);
+			}
+			for (int i = 0; i < sides; ++i)
+			{
+				const int next = (i + 1) % sides;
+				indices.push_back(frontCenter); indices.push_back(frontCap + i); indices.push_back(frontCap + next);
+				indices.push_back(backCenter); indices.push_back(backCap + next); indices.push_back(backCap + i);
+				if (includeSideWalls)
+				{
+					indices.push_back(backSide + i); indices.push_back(backSide + next); indices.push_back(frontSide + next);
+					indices.push_back(backSide + i); indices.push_back(frontSide + next); indices.push_back(frontSide + i);
+				}
+			}
+			return fe::Mesh<>(std::move(vertices), std::move(indices));
+		}
+
+		const unsigned int frontOuter = addCapRing(outerRadius, halfThickness, 1.0f);
+		const unsigned int frontInner = addCapRing(innerRadius, halfThickness, 1.0f);
+		const unsigned int backOuter = addCapRing(outerRadius, -halfThickness, -1.0f);
+		const unsigned int backInner = addCapRing(innerRadius, -halfThickness, -1.0f);
+		unsigned int frontOuterSide = 0;
+		unsigned int backOuterSide = 0;
+		if (includeSideWalls)
+		{
+			frontOuterSide = addSideRing(outerRadius, halfThickness);
+			backOuterSide = addSideRing(outerRadius, -halfThickness);
+		}
 		for (int i = 0; i < sides; ++i)
 		{
 			const int next = (i + 1) % sides;
-			indices.push_back(frontCenter); indices.push_back(frontCap + i); indices.push_back(frontCap + next);
-			indices.push_back(backCenter); indices.push_back(backCap + next); indices.push_back(backCap + i);
-			indices.push_back(backSide + i); indices.push_back(backSide + next); indices.push_back(frontSide + next);
-			indices.push_back(backSide + i); indices.push_back(frontSide + next); indices.push_back(frontSide + i);
+			// Front and back annulus caps.
+			indices.push_back(frontOuter + i); indices.push_back(frontOuter + next); indices.push_back(frontInner + next);
+			indices.push_back(frontOuter + i); indices.push_back(frontInner + next); indices.push_back(frontInner + i);
+			indices.push_back(backOuter + i); indices.push_back(backInner + next); indices.push_back(backOuter + next);
+			indices.push_back(backOuter + i); indices.push_back(backInner + i); indices.push_back(backInner + next);
+			if (includeSideWalls)
+			{
+				// Only the exterior rim has side geometry; internal boundaries
+				// are shared by the adjacent cap meshes.
+				indices.push_back(backOuterSide + i); indices.push_back(backOuterSide + next); indices.push_back(frontOuterSide + next);
+				indices.push_back(backOuterSide + i); indices.push_back(frontOuterSide + next); indices.push_back(frontOuterSide + i);
+			}
 		}
 		return fe::Mesh<>(std::move(vertices), std::move(indices));
 	}
@@ -1617,15 +1688,20 @@ public:
 
 	static bool PointInsideTarget(const glm::vec3& point, float radius, float halfThickness)
 	{
+		constexpr int sides = 32;
 		constexpr float pi = 3.14159265359f;
-		const float apothem = radius * std::cos(pi / 8.0f);
-		const float diagonal = apothem * std::sqrt(2.0f);
+		const float apothem = radius * std::cos(pi / sides);
 		constexpr float epsilon = 1e-4f;
-		return std::abs(point.x) <= apothem + epsilon
-			&& std::abs(point.y) <= apothem + epsilon
-			&& std::abs(point.x + point.y) <= diagonal + epsilon
-			&& std::abs(point.x - point.y) <= diagonal + epsilon
-			&& std::abs(point.z) <= halfThickness + epsilon;
+		// This remains a whole-target test; individual rings are not classified.
+		for (int i = 0; i < sides; ++i)
+		{
+			const float angle = 2.0f * pi * (static_cast<float>(i) + 0.5f) / sides;
+			const float normalX = std::cos(angle);
+			const float normalY = std::sin(angle);
+			if (point.x * normalX + point.y * normalY > apothem + epsilon)
+				return false;
+		}
+		return std::abs(point.z) <= halfThickness + epsilon;
 	}
 
 	bool SweepArrowTarget(const ArrowShot& arrow, const TargetState& target,
@@ -1647,19 +1723,24 @@ public:
 			glm::vec3(-broadXY, -broadXY, -broadZ), glm::vec3(broadXY, broadXY, broadZ)))
 			return false;
 
-		std::vector<glm::vec3> vertices;
-		target.object->meshes[0]->GetPositions(vertices);
-		const auto& indices = target.object->meshes[0]->GetIndices();
 		float bestT = 1.1f;
 		bool found = false;
-		for (size_t i = 0; i + 2 < indices.size(); i += 3)
+		// All ring meshes belong to one target for now. Keep the nearest triangle
+		// hit across every mesh without classifying individual rings.
+		for (const auto& mesh : target.object->meshes)
 		{
-			float candidateT = 0.0f;
-			if (SegmentTriangleHit(p0, p1, vertices[indices[i]], vertices[indices[i + 1]],
-				vertices[indices[i + 2]], candidateT) && candidateT < bestT)
+			std::vector<glm::vec3> vertices;
+			mesh->GetPositions(vertices);
+			const auto& indices = mesh->GetIndices();
+			for (size_t i = 0; i + 2 < indices.size(); i += 3)
 			{
-				bestT = candidateT;
-				found = true;
+				float candidateT = 0.0f;
+				if (SegmentTriangleHit(p0, p1, vertices[indices[i]], vertices[indices[i + 1]],
+					vertices[indices[i + 2]], candidateT) && candidateT < bestT)
+				{
+					bestT = candidateT;
+					found = true;
+				}
 			}
 		}
 		if (!found)
@@ -1778,8 +1859,24 @@ public:
 		const float exitX = rangeCenter_.x + direction * rangeBoxCenterOffset_;
 		const glm::vec3 pos(entryX, lane.targetY, lane.z);
 		const glm::vec3 railPoint(entryX, lane.railY, lane.z);
-		auto target = AddMeshObject(targetName.c_str(), MakeOctagonalTargetMesh(),
-			{0.95f, 0.25f, 0.2f}, pos);
+		const float middleRadius = targetRadius_ * (2.0f / 3.0f);
+		const float innerRadius = targetRadius_ * (1.0f / 3.0f);
+		const glm::vec3 red{0.95f, 0.25f, 0.2f};
+		const glm::vec3 white{1.0f, 1.0f, 1.0f};
+		// All regions share one rigid root transform. Solid-color textures provide
+		// per-region colors because the renderer uses one objectColor for all meshes.
+		auto target = AddMeshObject(targetName.c_str(),
+			MakeTargetRegionMesh(middleRadius, targetRadius_, true), white, pos);
+		target->PushMesh(MakeTargetRegionMesh(innerRadius, middleRadius, false));
+		target->PushMesh(MakeTargetRegionMesh(0.0f, innerRadius, false));
+		auto configureRegion = [&](size_t index, const glm::vec3& color) {
+			auto& mesh = target->meshes[index];
+			mesh->SetColor(glm::vec4(color, 1.0f));
+			mesh->loadTexture(MakeSolidColorImage(color), fe::TextureScaling::Nearest);
+		};
+		configureRegion(0, red);
+		configureRegion(1, white);
+		configureRegion(2, red);
 		// SetSegment scales a unit cube, so the base mesh must also be unit-sized.
 		auto rod = AddCube("TargetRod", {0.30f, 0.18f, 0.08f}, 1.0f,
 			(pos + railPoint) * 0.5f);
@@ -1790,6 +1887,9 @@ public:
 		TargetState state;
 		state.object = target;
 		state.id = targetId;
+		state.zones[0] = TargetZoneInfo{TargetZone::OuterRing, middleRadius, targetRadius_, 0};
+		state.zones[1] = TargetZoneInfo{TargetZone::MiddleRing, innerRadius, middleRadius, 1};
+		state.zones[2] = TargetZoneInfo{TargetZone::InnerCircle, 0.0f, innerRadius, 2};
 		state.prevPos = pos;
 		state.prevOrientation = target->state.orientation;
 		state.velocity = glm::vec3(direction * targetRailSpeed_, 0.0f, 0.0f);
@@ -2516,8 +2616,8 @@ private:
 	float arrowMass_ = 0.15f;
 	float targetMass_ = 1.0f;
 	float momentumTransfer_ = 0.85f;
-	float targetRadius_ = 0.22f;
-	float targetThickness_ = 0.08f;
+	float targetRadius_ = 0.22f * 1.33f;
+	float targetThickness_ = 0.08f * 1.33f;
 	size_t nextTargetId_ = 1;
 
 	bool rangeCreated_ = false;
@@ -2549,6 +2649,8 @@ private:
 	struct TargetState {
 		std::shared_ptr<fe::Object> object;
 		size_t id = 0;
+		// Reserved for later per-zone hit registration and scoring.
+		std::array<TargetZoneInfo, 3> zones{};
 		glm::vec3 prevPos{0.0f};
 		glm::quat prevOrientation{1.0f, 0.0f, 0.0f, 0.0f};
 		glm::vec3 velocity{0.0f};
