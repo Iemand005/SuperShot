@@ -1533,16 +1533,14 @@ public:
 				fe::Log("[SuperShot] Bow shoot release (pull=" + std::to_string(bowPull_) + ")");
 				std::cout << "[SuperShot] Bow shoot release pull=" << bowPull_ << std::endl;
 				FireArrow(arrowRestPos + backDir * bowPull_, forwardDir, releasePullRatio);
-				// A short "thump" on release to sell the string/arrow launch.
-				const float thump = 0.35f + 0.65f * releasePullRatio;
-				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, thump, 0.09f);
-				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.15f + 0.25f * releasePullRatio, 0.06f);
 			}
 			else
 			{
 				fe::Log("[SuperShot] Bow released without firing (pull too small)");
 				std::cout << "[SuperShot] Bow released without firing pull=" << bowPull_ << std::endl;
-				// Released without drawing/firing: no lingering haptic effect.
+				// Released without drawing/firing: explicitly stop any lingering continuous haptics.
+				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.0f, 0.0f);
+				xr.TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.0f, 0.0f);
 			}
 			bowGrabbed_ = false;
 			bowPull_ = 0.0f;
