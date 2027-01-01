@@ -2584,14 +2584,8 @@ private:
 	void InitSoundEffects()
 	{
 		const bool drawLoaded = audio_.loadFile("bow_draw", "Sounds/bow_draw.mp3");
-		const bool releaseLoaded = audio_.loadFile("bow_release", "Sounds/bow_release.mp3");
-		const bool impactLoaded = audio_.loadFile("arrow_impact", "Sounds/arrow_impact.mp3");
-		if (!drawLoaded)
-			fe::LogWarning("SuperShot: failed to load Sounds/bow_draw.mp3");
-		if (!releaseLoaded)
-			fe::LogWarning("SuperShot: failed to load Sounds/bow_release.mp3");
-		if (!impactLoaded)
-			fe::LogWarning("SuperShot: failed to load Sounds/arrow_impact.mp3");
+		audio_.loadFile("bow_release", "Sounds/bow_release.mp3");
+		audio_.loadFile("arrow_impact", "Sounds/arrow_impact.mp3");
 		if (drawLoaded)
 			audio_.setLooping("bow_draw", false); // one-shot stretch sound per draw
 	}
