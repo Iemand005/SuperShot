@@ -32,6 +32,9 @@
 #include "ChunkMesher.hpp"
 #include "ChunkBatcher.hpp"
 #endif
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
 
 class SuperFlight : public fe::EditableGame
 {
@@ -1295,9 +1298,56 @@ public:
 		return true;
 	}
 
+	void HandleXRButtons()
+	{
+		auto &xr = GetOpenXR();
+		if (xr.ConsumeButtonPress(fe::xr::OpenXR::Button::Y))
+		{
+#ifdef __EMSCRIPTEN__
+			// Hot-reload the game module via the Fenix web host without closing XR.
+			EM_ASM({
+				if (typeof Module !== 'undefined' && Module.ccall) {
+					// No-op marker so debugging in DevTools shows this frame's trigger.
+				}
+				var fn = (typeof window !== 'undefined')
+					? (window.FenixWebXR && window.FenixWebXR.reloadGame
+						? function () { return window.FenixWebXR.reloadGame(); }
+						: (window.reloadGame ? function () { return window.reloadGame(); } : null))
+					: null;
+				if (fn) {
+					Promise.resolve().then(fn).catch(function (err) {
+						console.error('Y hot reload failed:', err);
+					});
+				} else if (typeof window !== 'undefined') {
+					console.warn('Hot reload host unavailable; reloading page.');
+					window.location.reload();
+				}
+			});
+			fe::Log("[SuperShot] Y pressed: triggering web hot reload");
+#else
+			fe::Log("[SuperShot] Y pressed: hot reload is only available in WebXR builds");
+#endif
+		}
+
+		if (xr.ConsumeButtonPress(fe::xr::OpenXR::Button::X))
+		{
+			// X toggles immersive passthrough mode (real world blended with scene).
+			if (IsPassthroughSupported())
+			{
+				TogglePassthrough();
+				fe::Log(std::string("[SuperShot] X pressed: passthrough ") + (IsPassthroughEnabled() ? "on" : "off"));
+			}
+			else
+			{
+				fe::Log("[SuperShot] X pressed: passthrough not supported by runtime");
+			}
+		}
+	}
+
 	void UpdateControllerCubes(float dt)
 	{
 		const auto input = GetWorldInputState();
+		HandleXRButtons();
 
 		const glm::vec3 gripPos[2] = {input.leftGripPosition, input.rightGripPosition};
 		const glm::quat gripRot[2] = {input.leftGripOrientation, input.rightGripOrientation};
