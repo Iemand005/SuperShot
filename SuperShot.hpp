@@ -1013,7 +1013,10 @@ public:
 	std::shared_ptr<fe::Object> AddFloorSection(const char* name,
 		float xMin, float xMax, float zMin, float zMax,
 		const char* topPath, const fe::ImageData* topImage,
-		const char* sidePath, bool fitTopU, bool leftSide, bool rightSide)
+		const char* sidePath, bool fitTopU, bool leftSide, bool rightSide,
+		bool frontSide = true, bool backSide = true,
+		bool flipTopU = false, bool flipTopV = false, bool rotateTop = false,
+		float topUOffset = 0.0f, float topVOffset = 0.0f)
 	{
 		const float width = xMax - xMin;
 		const float depth = zMax - zMin;
@@ -1022,11 +1025,21 @@ public:
 		constexpr float thickness = 0.20f;
 
 		// One texture tile covers one metre, except transition strips where the
-		// complete cropped tile is fitted across the strip width.
+		// complete tile is fitted across the strip width. rotateTop swaps the
+		// UV axes for transitions that run across X instead of Z.
 		const float topU = fitTopU ? 1.0f : width;
+		const float u0 = (flipTopU ? topU : 0.0f) + topUOffset;
+		const float u1 = (flipTopU ? 0.0f : topU) + topUOffset;
+		const float v0 = (flipTopV ? depth : 0.0f) + topVOffset;
+		const float v1 = (flipTopV ? 0.0f : depth) + topVOffset;
 		fe::CubeUVs topUVs{};
-		topUVs.top = {0.0f, 0.0f, topU, depth};
+		topUVs.top = {u0, v0, u1, v1};
 		auto topMesh = fe::Primitives::GenerateCube({fe::PlaneDirection::Top}, topUVs);
+		if (rotateTop)
+		{
+			for (auto& vertex : topMesh.vertices)
+				vertex.uv = {vertex.uv.y, vertex.uv.x};
+		}
 		if (topImage && !topImage->pixels.empty())
 		{
 			topMesh.loadTexture(*topImage, fe::TextureScaling::Nearest);
@@ -1038,14 +1051,6 @@ public:
 			topMesh.loadTexture(topPath, fe::TextureScaling::Nearest);
 		}
 
-		// Front and back are always on the floor perimeter. Left/right faces
-		// are selectively included so adjacent sections do not duplicate them.
-		fe::CubeUVs frontBackUVs{};
-		frontBackUVs.front = frontBackUVs.back = {0.0f, 0.0f, fitTopU ? 1.0f : width, 1.0f};
-		auto frontBackMesh = fe::Primitives::GenerateCube(
-			{fe::PlaneDirection::Front, fe::PlaneDirection::Back}, frontBackUVs);
-		frontBackMesh.loadTexture(sidePath, fe::TextureScaling::Nearest);
-
 		auto object = std::make_shared<fe::Object>();
 		object->name = name;
 		object->isStatic = true;
@@ -1053,7 +1058,22 @@ public:
 			(zMin + zMax) * 0.5f});
 		object->SetScale({width, thickness, depth});
 		object->PushMesh(std::move(topMesh));
-		object->PushMesh(std::move(frontBackMesh));
+
+		// Front/back and left/right faces are included only on the outside
+		// perimeter, so adjacent floor sections do not duplicate interior faces.
+		std::vector<fe::PlaneDirection> frontBackDirections;
+		if (frontSide)
+			frontBackDirections.push_back(fe::PlaneDirection::Front);
+		if (backSide)
+			frontBackDirections.push_back(fe::PlaneDirection::Back);
+		if (!frontBackDirections.empty())
+		{
+			fe::CubeUVs frontBackUVs{};
+			frontBackUVs.front = frontBackUVs.back = {0.0f, 0.0f, fitTopU ? 1.0f : width, 1.0f};
+			auto frontBackMesh = fe::Primitives::GenerateCube(frontBackDirections, frontBackUVs);
+			frontBackMesh.loadTexture(sidePath, fe::TextureScaling::Nearest);
+			object->PushMesh(std::move(frontBackMesh));
+		}
 
 		if (leftSide)
 		{
@@ -1079,35 +1099,105 @@ public:
 	{
 		const fe::ImageData grassSheet = fe::ImageLoader::Load("resources/textures/grass_top.png", 4);
 		const fe::ImageData grassTop = CropFloorTextureTile(grassSheet, 1, 1);
-		// Trim the dark dirt-facing edge columns from the bottom atlas tiles.
-		const fe::ImageData transitionLeft = CropFloorTextureTile(grassSheet, 0, 3, 0, 12);
-		const fe::ImageData transitionRight = CropFloorTextureTile(grassSheet, 2, 3, 4, 12);
+		const fe::ImageData transitionTexture =
+			fe::ImageLoader::Load("resources/textures/grass_side.png", 4);
+		const fe::ImageData grassCorner =
+			fe::ImageLoader::Load("resources/textures/grass_corner.png", 4);
 
 		const float leftBoxCenter = rangeCenter_.x - rangeBoxCenterOffset_;
 		const float rightBoxCenter = rangeCenter_.x + rangeBoxCenterOffset_;
 		const float leftInnerEdge = leftBoxCenter + rangeBoxHalfWidth_;
 		const float rightInnerEdge = rightBoxCenter - rangeBoxHalfWidth_;
-		const float floorMinX = rangeCenter_.x - 10.0f;
-		const float floorMaxX = rangeCenter_.x + 10.0f;
-		const float floorMinZ = rangeCenter_.z - 4.0f * targetLaneSpacing_;
-		const float floorMaxZ = playerSpawn.z + 2.0f;
 
-		// Dirt stops at the inner box edges. The inner half of each box is the
-		// transition; grass starts at the middle posts and continues outside.
-		AddFloorSection("FloorDirt", leftInnerEdge, rightInnerEdge, floorMinZ, floorMaxZ,
-			"resources/textures/dirt.png", nullptr, "resources/textures/dirt.png", false, false, false);
-		AddFloorSection("FloorTransitionLeft", leftBoxCenter, leftInnerEdge, floorMinZ, floorMaxZ,
-			"resources/textures/grass.png", &transitionLeft,
-			"resources/textures/grass_side.png", true, false, false);
-		AddFloorSection("FloorTransitionRight", rightInnerEdge, rightBoxCenter, floorMinZ, floorMaxZ,
-			"resources/textures/grass.png", &transitionRight,
-			"resources/textures/grass_side.png", true, false, false);
-		AddFloorSection("FloorGrassLeft", floorMinX, leftBoxCenter, floorMinZ, floorMaxZ,
+		constexpr float textureSize = 1.0f;
+		constexpr float backwardExtension = 8.0f * textureSize;
+		constexpr float rearExtension = 3.0f * textureSize;
+		constexpr float sideExtension = 3.0f * textureSize;
+		const float coreMinX = rangeCenter_.x - 10.0f;
+		const float coreMaxX = rangeCenter_.x + 10.0f;
+		const float coreMinZ = rangeCenter_.z - 4.0f * targetLaneSpacing_;
+		const float coreMaxZ = playerSpawn.z + 2.0f;
+		const float floorMinX = coreMinX - sideExtension;
+		const float floorMaxX = coreMaxX + sideExtension;
+		const float floorMinZ = coreMinZ - rearExtension;
+		const float floorMaxZ = coreMaxZ + backwardExtension;
+		const float rearTransitionMinZ = coreMinZ - textureSize;
+
+		// Five by five texture tiles, with S in the second row of the diagram.
+		// The top row is toward the targets (-Z), so S is centered on the spawn.
+		const float cobblePatchSize = 5.0f * textureSize;
+		const float cobbleMinX = playerSpawn.x - 2.5f * textureSize;
+		const float cobbleMaxX = cobbleMinX + cobblePatchSize;
+		const float cobbleMinZ = playerSpawn.z - 1.5f * textureSize;
+		const float cobbleMaxZ = cobbleMinZ + cobblePatchSize;
+
+		// The original cross-section continues through the core and the
+		// eight-texture backward extension. The -Z end joins the rear cap;
+		// the +Z end remains on the outside perimeter.
+		// Cut the cobblestone patch out of the dirt and keep the dirt UVs aligned
+		// across the four surrounding pieces. All patch edges are interior joins.
+		AddFloorSection("FloorDirtBeforePatch", leftInnerEdge, rightInnerEdge,
+			coreMinZ, cobbleMinZ, "resources/textures/dirt.png", nullptr,
+			"resources/textures/dirt.png", false, false, false, false, false,
+			false, false, false, 0.0f, 0.0f);
+		AddFloorSection("FloorDirtAfterPatch", leftInnerEdge, rightInnerEdge,
+			cobbleMaxZ, floorMaxZ, "resources/textures/dirt.png", nullptr,
+			"resources/textures/dirt.png", false, false, false, true, false,
+			false, false, false, 0.0f, cobbleMaxZ - coreMinZ);
+		AddFloorSection("FloorDirtPatchLeft", leftInnerEdge, cobbleMinX,
+			cobbleMinZ, cobbleMaxZ, "resources/textures/dirt.png", nullptr,
+			"resources/textures/dirt.png", false, false, false, false, false,
+			false, false, false, 0.0f, cobbleMinZ - coreMinZ);
+		AddFloorSection("FloorDirtPatchRight", cobbleMaxX, rightInnerEdge,
+			cobbleMinZ, cobbleMaxZ, "resources/textures/dirt.png", nullptr,
+			"resources/textures/dirt.png", false, false, false, false, false,
+			false, false, false, cobbleMaxX - leftInnerEdge, cobbleMinZ - coreMinZ);
+		AddFloorSection("FloorCobblestonePatch", cobbleMinX, cobbleMaxX,
+			cobbleMinZ, cobbleMaxZ, "resources/textures/cobblestone.png", nullptr,
+			"resources/textures/cobblestone.png", false, false, false, false, false);
+		AddFloorSection("FloorTransitionLeft", leftBoxCenter, leftInnerEdge, coreMinZ, floorMaxZ,
+			"resources/textures/grass_side.png", &transitionTexture,
+			"resources/textures/grass_side.png", true, false, false, true, false, true, false, true);
+		AddFloorSection("FloorTransitionRight", rightInnerEdge, rightBoxCenter, coreMinZ, floorMaxZ,
+			"resources/textures/grass_side.png", &transitionTexture,
+			"resources/textures/grass_side.png", true, false, false, true, false, false, false, true);
+		AddFloorSection("FloorGrassLeft", coreMinX, leftBoxCenter, coreMinZ, floorMaxZ,
 			"resources/textures/grass.png", &grassTop,
-			"resources/textures/grass_side.png", false, true, false);
-		AddFloorSection("FloorGrassRight", rightBoxCenter, floorMaxX, floorMinZ, floorMaxZ,
+			"resources/textures/grass_side.png", false, false, false, true, false);
+		AddFloorSection("FloorGrassRight", rightBoxCenter, coreMaxX, coreMinZ, floorMaxZ,
 			"resources/textures/grass.png", &grassTop,
-			"resources/textures/grass_side.png", false, false, true);
+			"resources/textures/grass_side.png", false, false, false, true, false);
+
+		// The rear cap is one transition row followed by two grass rows.
+		// Flipping V puts grass on the rear edge and dirt toward the old floor.
+		// The corner image has grass on its top and right; flipping V, and U
+		// for the left corner, makes those grass edges meet at the rear corners.
+		AddFloorSection("FloorRearEdgeGrassLeft", coreMinX, leftBoxCenter,
+			rearTransitionMinZ, coreMinZ, "resources/textures/grass.png", &grassTop,
+			"resources/textures/grass_side.png", false, false, false, false, false);
+		AddFloorSection("FloorRearCornerLeft", leftBoxCenter, leftInnerEdge,
+			rearTransitionMinZ, coreMinZ, "resources/textures/grass_corner.png", &grassCorner,
+			"resources/textures/grass_side.png", true, false, false, false, false, true, true);
+		AddFloorSection("FloorRearTransition", leftInnerEdge, rightInnerEdge,
+			rearTransitionMinZ, coreMinZ, "resources/textures/grass_side.png", &transitionTexture,
+			"resources/textures/grass_side.png", false, false, false, false, false, false, true);
+		AddFloorSection("FloorRearCornerRight", rightInnerEdge, rightBoxCenter,
+			rearTransitionMinZ, coreMinZ, "resources/textures/grass_corner.png", &grassCorner,
+			"resources/textures/grass_side.png", true, false, false, false, false, false, true);
+		AddFloorSection("FloorRearEdgeGrassRight", rightBoxCenter, coreMaxX,
+			rearTransitionMinZ, coreMinZ, "resources/textures/grass.png", &grassTop,
+			"resources/textures/grass_side.png", false, false, false, false, false);
+		AddFloorSection("FloorRearGrass", coreMinX, coreMaxX, floorMinZ, rearTransitionMinZ,
+			"resources/textures/grass.png", &grassTop,
+			"resources/textures/grass_side.png", false, false, false, false, true);
+
+		// The side extensions are plain grass and span the complete new depth.
+		AddFloorSection("FloorSideGrassLeft", floorMinX, coreMinX, floorMinZ, floorMaxZ,
+			"resources/textures/grass.png", &grassTop,
+			"resources/textures/grass_side.png", false, true, false, true, true);
+		AddFloorSection("FloorSideGrassRight", coreMaxX, floorMaxX, floorMinZ, floorMaxZ,
+			"resources/textures/grass.png", &grassTop,
+			"resources/textures/grass_side.png", false, false, true, true, true);
 	}
 
 	void CreateShootingRange()
