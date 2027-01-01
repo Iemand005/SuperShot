@@ -783,6 +783,23 @@ public:
 			false, true, false, true, true);
 		AddFloorSection("FloorSideGrassRight", coreMaxX, floorMaxX, floorMinZ, floorMaxZ, "resources/textures/grass.png", &grassTop, "resources/textures/grass_side.png",
 			false, false, true, true, true);
+
+		if (auto* physics = GetPhysicsFactory()) {
+			constexpr float floorThickness = 0.20f;
+			const glm::vec3 floorSize(floorMaxX_ - floorMinX_, floorThickness, floorMaxZ_ - floorMinZ_);
+			const glm::vec3 floorPosition((floorMinX_ + floorMaxX_) * 0.5f,
+				rangeGroundY_ - floorThickness * 0.5f, (floorMinZ_ + floorMaxZ_) * 0.5f);
+			if (auto body = physics->CreateObject(floorSize, false)) {
+				body->SetPosition(floorPosition);
+				auto floorCollider = std::make_shared<fe::Object>();
+				floorCollider->name = "FloorCollision";
+				floorCollider->isStatic = true;
+				floorCollider->SetPosition(floorPosition);
+				floorCollider->SetScale(floorSize);
+				floorCollider->SetPhysicsObject(std::move(body));
+				scene->AddObject(floorCollider);
+			}
+		}
 	}
 
 	static void AppendQuad(std::vector<fe::Vertex>& vertices, std::vector<unsigned int>& indices,
@@ -880,6 +897,13 @@ public:
 					fe::Mesh<> mesh(std::move(batch.vertices), std::move(batch.indices));
 					mesh.loadTexture(wallTextures[texture], fe::TextureScaling::Nearest);
 					wall->PushMesh(std::move(mesh));
+				}
+			}
+			if (auto* physics = GetPhysicsFactory()) {
+				auto body = physics->CreateObject(size, false);
+				if (body) {
+					body->SetPosition(position);
+					wall->SetPhysicsObject(std::move(body));
 				}
 			}
 			scene->AddObject(wall);
@@ -1731,8 +1755,15 @@ public:
 		player = std::make_shared<fe::Character>();
 		scene->AddObject(player);
 		player->state.position = playerSpawn;
-		player->gravityEnabled = false;
+		player->gravityEnabled = true;
 		player->moveSpeed = walkSpeed;
+		if (auto* physics = GetPhysicsFactory()) {
+			if (auto body = physics->CreateCharacter(playerHeight, 0.30f, player->state.position, false)) {
+				player->SetPhysicsCharacter(std::move(body));
+				player->physicsCharacter->SetPosition(player->state.position);
+				player->physicsCharacter->SetJumpSpeed(player->jumpSpeed);
+			}
+		}
 		ApplyVREyeHeight();
 		SyncCameraToPlayer();
 	}
@@ -1979,7 +2010,7 @@ private:
 
 	std::unique_ptr<HandModel> handModels_[2];
 	float handScale_ = 0.1f;
-	glm::vec3 handPosition_{0.0f, 32.0f, 8.4f};
+	glm::vec3 handPosition_{0.0f, 30.0f, 8.4f};
 	bool desertTestKeyWasDown_ = false;
 
 	const glm::vec3 playerSpawn{0.0f, 33.0f, 10.0f};
