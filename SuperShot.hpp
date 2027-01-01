@@ -38,6 +38,21 @@ class SuperFlight : public fe::EditableGame
 	struct ArrowShot;
 	struct TargetState;
 
+	enum class TargetZone
+	{
+		OuterRing,
+		MiddleRing,
+		InnerCircle
+	};
+
+	struct TargetZoneInfo
+	{
+		TargetZone zone;
+		float innerRadius;
+		float outerRadius;
+		size_t meshIndex;
+	};
+
 public:
 	explicit SuperFlight(fe::XRGameOptions options) : fe::EditableGame(options)
 	{
@@ -456,52 +471,108 @@ public:
 		return fe::Mesh<>(std::move(vertices), std::move(indices));
 	}
 
-	fe::Mesh<> MakeOctagonalTargetMesh() const
+	static fe::ImageData MakeSolidColorImage(const glm::vec3& color)
 	{
-		constexpr int sides = 8;
+		fe::ImageData image;
+		image.width = 1;
+		image.height = 1;
+		image.channels = 4;
+		auto toByte = [](float value) {
+			return static_cast<unsigned char>(std::lround(glm::clamp(value, 0.0f, 1.0f) * 255.0f));
+		};
+		image.pixels = {toByte(color.r), toByte(color.g), toByte(color.b), 255};
+		return image;
+	}
+
+	fe::Mesh<> MakeTargetRegionMesh(float innerRadius, float outerRadius, bool includeSideWalls) const
+	{
+		constexpr int sides = 32;
 		constexpr float pi = 3.14159265359f;
 		const float halfThickness = targetThickness_ * 0.5f;
+		innerRadius = glm::clamp(innerRadius, 0.0f, outerRadius);
 		std::vector<fe::Vertex> vertices;
 		std::vector<unsigned int> indices;
-		auto addCapRing = [&](float z, float normalZ) {
+
+		auto addCapRing = [&](float radius, float z, float normalZ) {
 			const unsigned int start = static_cast<unsigned int>(vertices.size());
 			for (int i = 0; i < sides; ++i)
 			{
-				const float angle = 2.0f * pi * (static_cast<float>(i) + 0.5f) / sides;
-				const float x = targetRadius_ * std::cos(angle);
-				const float y = targetRadius_ * std::sin(angle);
+				const float angle = 2.0f * pi * static_cast<float>(i) / sides;
+				const float x = radius * std::cos(angle);
+				const float y = radius * std::sin(angle);
 				vertices.emplace_back(x, y, z, 0.0f, 0.0f, normalZ,
 					0.5f + 0.5f * x / targetRadius_, 0.5f + 0.5f * y / targetRadius_);
 			}
 			return start;
 		};
-		const unsigned int frontCap = addCapRing(halfThickness, 1.0f);
-		const unsigned int backCap = addCapRing(-halfThickness, -1.0f);
-		const unsigned int frontCenter = static_cast<unsigned int>(vertices.size());
-		vertices.emplace_back(0.0f, 0.0f, halfThickness, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f);
-		const unsigned int backCenter = static_cast<unsigned int>(vertices.size());
-		vertices.emplace_back(0.0f, 0.0f, -halfThickness, 0.0f, 0.0f, -1.0f, 0.5f, 0.5f);
-		auto addSideRing = [&](float z) {
+		auto addSideRing = [&](float radius, float z) {
 			const unsigned int start = static_cast<unsigned int>(vertices.size());
 			for (int i = 0; i < sides; ++i)
 			{
-				const float angle = 2.0f * pi * (static_cast<float>(i) + 0.5f) / sides;
+				const float angle = 2.0f * pi * static_cast<float>(i) / sides;
 				const float c = std::cos(angle);
 				const float s = std::sin(angle);
-				vertices.emplace_back(targetRadius_ * c, targetRadius_ * s, z,
+				vertices.emplace_back(radius * c, radius * s, z,
 					c, s, 0.0f, static_cast<float>(i) / sides, z > 0.0f ? 1.0f : 0.0f);
 			}
 			return start;
 		};
-		const unsigned int frontSide = addSideRing(halfThickness);
-		const unsigned int backSide = addSideRing(-halfThickness);
+
+		if (innerRadius <= 1e-6f)
+		{
+			const unsigned int frontCap = addCapRing(outerRadius, halfThickness, 1.0f);
+			const unsigned int backCap = addCapRing(outerRadius, -halfThickness, -1.0f);
+			const unsigned int frontCenter = static_cast<unsigned int>(vertices.size());
+			vertices.emplace_back(0.0f, 0.0f, halfThickness, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f);
+			const unsigned int backCenter = static_cast<unsigned int>(vertices.size());
+			vertices.emplace_back(0.0f, 0.0f, -halfThickness, 0.0f, 0.0f, -1.0f, 0.5f, 0.5f);
+			unsigned int frontSide = 0;
+			unsigned int backSide = 0;
+			if (includeSideWalls)
+			{
+				frontSide = addSideRing(outerRadius, halfThickness);
+				backSide = addSideRing(outerRadius, -halfThickness);
+			}
+			for (int i = 0; i < sides; ++i)
+			{
+				const int next = (i + 1) % sides;
+				indices.push_back(frontCenter); indices.push_back(frontCap + i); indices.push_back(frontCap + next);
+				indices.push_back(backCenter); indices.push_back(backCap + next); indices.push_back(backCap + i);
+				if (includeSideWalls)
+				{
+					indices.push_back(backSide + i); indices.push_back(backSide + next); indices.push_back(frontSide + next);
+					indices.push_back(backSide + i); indices.push_back(frontSide + next); indices.push_back(frontSide + i);
+				}
+			}
+			return fe::Mesh<>(std::move(vertices), std::move(indices));
+		}
+
+		const unsigned int frontOuter = addCapRing(outerRadius, halfThickness, 1.0f);
+		const unsigned int frontInner = addCapRing(innerRadius, halfThickness, 1.0f);
+		const unsigned int backOuter = addCapRing(outerRadius, -halfThickness, -1.0f);
+		const unsigned int backInner = addCapRing(innerRadius, -halfThickness, -1.0f);
+		unsigned int frontOuterSide = 0;
+		unsigned int backOuterSide = 0;
+		if (includeSideWalls)
+		{
+			frontOuterSide = addSideRing(outerRadius, halfThickness);
+			backOuterSide = addSideRing(outerRadius, -halfThickness);
+		}
 		for (int i = 0; i < sides; ++i)
 		{
 			const int next = (i + 1) % sides;
-			indices.push_back(frontCenter); indices.push_back(frontCap + i); indices.push_back(frontCap + next);
-			indices.push_back(backCenter); indices.push_back(backCap + next); indices.push_back(backCap + i);
-			indices.push_back(backSide + i); indices.push_back(backSide + next); indices.push_back(frontSide + next);
-			indices.push_back(backSide + i); indices.push_back(frontSide + next); indices.push_back(frontSide + i);
+			// Front and back annulus caps.
+			indices.push_back(frontOuter + i); indices.push_back(frontOuter + next); indices.push_back(frontInner + next);
+			indices.push_back(frontOuter + i); indices.push_back(frontInner + next); indices.push_back(frontInner + i);
+			indices.push_back(backOuter + i); indices.push_back(backInner + next); indices.push_back(backOuter + next);
+			indices.push_back(backOuter + i); indices.push_back(backInner + i); indices.push_back(backInner + next);
+			if (includeSideWalls)
+			{
+				// Only the exterior rim has side geometry; internal boundaries
+				// are shared by the adjacent cap meshes.
+				indices.push_back(backOuterSide + i); indices.push_back(backOuterSide + next); indices.push_back(frontOuterSide + next);
+				indices.push_back(backOuterSide + i); indices.push_back(frontOuterSide + next); indices.push_back(frontOuterSide + i);
+			}
 		}
 		return fe::Mesh<>(std::move(vertices), std::move(indices));
 	}
@@ -941,7 +1012,10 @@ public:
 	std::shared_ptr<fe::Object> AddFloorSection(const char* name,
 		float xMin, float xMax, float zMin, float zMax,
 		const char* topPath, const fe::ImageData* topImage,
-		const char* sidePath, bool fitTopU, bool leftSide, bool rightSide)
+		const char* sidePath, bool fitTopU, bool leftSide, bool rightSide,
+		bool frontSide = true, bool backSide = true,
+		bool flipTopU = false, bool flipTopV = false, bool rotateTop = false,
+		float topUOffset = 0.0f, float topVOffset = 0.0f)
 	{
 		const float width = xMax - xMin;
 		const float depth = zMax - zMin;
@@ -950,11 +1024,21 @@ public:
 		constexpr float thickness = 0.20f;
 
 		// One texture tile covers one metre, except transition strips where the
-		// complete cropped tile is fitted across the strip width.
+		// complete tile is fitted across the strip width. rotateTop swaps the
+		// UV axes for transitions that run across X instead of Z.
 		const float topU = fitTopU ? 1.0f : width;
+		const float u0 = (flipTopU ? topU : 0.0f) + topUOffset;
+		const float u1 = (flipTopU ? 0.0f : topU) + topUOffset;
+		const float v0 = (flipTopV ? depth : 0.0f) + topVOffset;
+		const float v1 = (flipTopV ? 0.0f : depth) + topVOffset;
 		fe::CubeUVs topUVs{};
-		topUVs.top = {0.0f, 0.0f, topU, depth};
+		topUVs.top = {u0, v0, u1, v1};
 		auto topMesh = fe::Primitives::GenerateCube({fe::PlaneDirection::Top}, topUVs);
+		if (rotateTop)
+		{
+			for (auto& vertex : topMesh.vertices)
+				vertex.uv = {vertex.uv.y, vertex.uv.x};
+		}
 		if (topImage && !topImage->pixels.empty())
 		{
 			topMesh.loadTexture(*topImage, fe::TextureScaling::Nearest);
@@ -966,14 +1050,6 @@ public:
 			topMesh.loadTexture(topPath, fe::TextureScaling::Nearest);
 		}
 
-		// Front and back are always on the floor perimeter. Left/right faces
-		// are selectively included so adjacent sections do not duplicate them.
-		fe::CubeUVs frontBackUVs{};
-		frontBackUVs.front = frontBackUVs.back = {0.0f, 0.0f, fitTopU ? 1.0f : width, 1.0f};
-		auto frontBackMesh = fe::Primitives::GenerateCube(
-			{fe::PlaneDirection::Front, fe::PlaneDirection::Back}, frontBackUVs);
-		frontBackMesh.loadTexture(sidePath, fe::TextureScaling::Nearest);
-
 		auto object = std::make_shared<fe::Object>();
 		object->name = name;
 		object->isStatic = true;
@@ -981,7 +1057,22 @@ public:
 			(zMin + zMax) * 0.5f});
 		object->SetScale({width, thickness, depth});
 		object->PushMesh(std::move(topMesh));
-		object->PushMesh(std::move(frontBackMesh));
+
+		// Front/back and left/right faces are included only on the outside
+		// perimeter, so adjacent floor sections do not duplicate interior faces.
+		std::vector<fe::PlaneDirection> frontBackDirections;
+		if (frontSide)
+			frontBackDirections.push_back(fe::PlaneDirection::Front);
+		if (backSide)
+			frontBackDirections.push_back(fe::PlaneDirection::Back);
+		if (!frontBackDirections.empty())
+		{
+			fe::CubeUVs frontBackUVs{};
+			frontBackUVs.front = frontBackUVs.back = {0.0f, 0.0f, fitTopU ? 1.0f : width, 1.0f};
+			auto frontBackMesh = fe::Primitives::GenerateCube(frontBackDirections, frontBackUVs);
+			frontBackMesh.loadTexture(sidePath, fe::TextureScaling::Nearest);
+			object->PushMesh(std::move(frontBackMesh));
+		}
 
 		if (leftSide)
 		{
@@ -1007,35 +1098,105 @@ public:
 	{
 		const fe::ImageData grassSheet = fe::ImageLoader::Load("resources/textures/grass_top.png", 4);
 		const fe::ImageData grassTop = CropFloorTextureTile(grassSheet, 1, 1);
-		// Trim the dark dirt-facing edge columns from the bottom atlas tiles.
-		const fe::ImageData transitionLeft = CropFloorTextureTile(grassSheet, 0, 3, 0, 12);
-		const fe::ImageData transitionRight = CropFloorTextureTile(grassSheet, 2, 3, 4, 12);
+		const fe::ImageData transitionTexture =
+			fe::ImageLoader::Load("resources/textures/grass_side.png", 4);
+		const fe::ImageData grassCorner =
+			fe::ImageLoader::Load("resources/textures/grass_corner.png", 4);
 
 		const float leftBoxCenter = rangeCenter_.x - rangeBoxCenterOffset_;
 		const float rightBoxCenter = rangeCenter_.x + rangeBoxCenterOffset_;
 		const float leftInnerEdge = leftBoxCenter + rangeBoxHalfWidth_;
 		const float rightInnerEdge = rightBoxCenter - rangeBoxHalfWidth_;
-		const float floorMinX = rangeCenter_.x - 10.0f;
-		const float floorMaxX = rangeCenter_.x + 10.0f;
-		const float floorMinZ = rangeCenter_.z - 4.0f * targetLaneSpacing_;
-		const float floorMaxZ = playerSpawn.z + 2.0f;
 
-		// Dirt stops at the inner box edges. The inner half of each box is the
-		// transition; grass starts at the middle posts and continues outside.
-		AddFloorSection("FloorDirt", leftInnerEdge, rightInnerEdge, floorMinZ, floorMaxZ,
-			"resources/textures/dirt.png", nullptr, "resources/textures/dirt.png", false, false, false);
-		AddFloorSection("FloorTransitionLeft", leftBoxCenter, leftInnerEdge, floorMinZ, floorMaxZ,
-			"resources/textures/grass.png", &transitionLeft,
-			"resources/textures/grass_side.png", true, false, false);
-		AddFloorSection("FloorTransitionRight", rightInnerEdge, rightBoxCenter, floorMinZ, floorMaxZ,
-			"resources/textures/grass.png", &transitionRight,
-			"resources/textures/grass_side.png", true, false, false);
-		AddFloorSection("FloorGrassLeft", floorMinX, leftBoxCenter, floorMinZ, floorMaxZ,
+		constexpr float textureSize = 1.0f;
+		constexpr float backwardExtension = 8.0f * textureSize;
+		constexpr float rearExtension = 3.0f * textureSize;
+		constexpr float sideExtension = 3.0f * textureSize;
+		const float coreMinX = rangeCenter_.x - 10.0f;
+		const float coreMaxX = rangeCenter_.x + 10.0f;
+		const float coreMinZ = rangeCenter_.z - 4.0f * targetLaneSpacing_;
+		const float coreMaxZ = playerSpawn.z + 2.0f;
+		const float floorMinX = coreMinX - sideExtension;
+		const float floorMaxX = coreMaxX + sideExtension;
+		const float floorMinZ = coreMinZ - rearExtension;
+		const float floorMaxZ = coreMaxZ + backwardExtension;
+		const float rearTransitionMinZ = coreMinZ - textureSize;
+
+		// Five by five texture tiles, with S in the second row of the diagram.
+		// The top row is toward the targets (-Z), so S is centered on the spawn.
+		const float cobblePatchSize = 5.0f * textureSize;
+		const float cobbleMinX = playerSpawn.x - 2.5f * textureSize;
+		const float cobbleMaxX = cobbleMinX + cobblePatchSize;
+		const float cobbleMinZ = playerSpawn.z - 1.5f * textureSize;
+		const float cobbleMaxZ = cobbleMinZ + cobblePatchSize;
+
+		// The original cross-section continues through the core and the
+		// eight-texture backward extension. The -Z end joins the rear cap;
+		// the +Z end remains on the outside perimeter.
+		// Cut the cobblestone patch out of the dirt and keep the dirt UVs aligned
+		// across the four surrounding pieces. All patch edges are interior joins.
+		AddFloorSection("FloorDirtBeforePatch", leftInnerEdge, rightInnerEdge,
+			coreMinZ, cobbleMinZ, "resources/textures/dirt.png", nullptr,
+			"resources/textures/dirt.png", false, false, false, false, false,
+			false, false, false, 0.0f, 0.0f);
+		AddFloorSection("FloorDirtAfterPatch", leftInnerEdge, rightInnerEdge,
+			cobbleMaxZ, floorMaxZ, "resources/textures/dirt.png", nullptr,
+			"resources/textures/dirt.png", false, false, false, true, false,
+			false, false, false, 0.0f, cobbleMaxZ - coreMinZ);
+		AddFloorSection("FloorDirtPatchLeft", leftInnerEdge, cobbleMinX,
+			cobbleMinZ, cobbleMaxZ, "resources/textures/dirt.png", nullptr,
+			"resources/textures/dirt.png", false, false, false, false, false,
+			false, false, false, 0.0f, cobbleMinZ - coreMinZ);
+		AddFloorSection("FloorDirtPatchRight", cobbleMaxX, rightInnerEdge,
+			cobbleMinZ, cobbleMaxZ, "resources/textures/dirt.png", nullptr,
+			"resources/textures/dirt.png", false, false, false, false, false,
+			false, false, false, cobbleMaxX - leftInnerEdge, cobbleMinZ - coreMinZ);
+		AddFloorSection("FloorCobblestonePatch", cobbleMinX, cobbleMaxX,
+			cobbleMinZ, cobbleMaxZ, "resources/textures/cobblestone.png", nullptr,
+			"resources/textures/cobblestone.png", false, false, false, false, false);
+		AddFloorSection("FloorTransitionLeft", leftBoxCenter, leftInnerEdge, coreMinZ, floorMaxZ,
+			"resources/textures/grass_side.png", &transitionTexture,
+			"resources/textures/grass_side.png", true, false, false, true, false, true, false, true);
+		AddFloorSection("FloorTransitionRight", rightInnerEdge, rightBoxCenter, coreMinZ, floorMaxZ,
+			"resources/textures/grass_side.png", &transitionTexture,
+			"resources/textures/grass_side.png", true, false, false, true, false, false, false, true);
+		AddFloorSection("FloorGrassLeft", coreMinX, leftBoxCenter, coreMinZ, floorMaxZ,
 			"resources/textures/grass.png", &grassTop,
-			"resources/textures/grass_side.png", false, true, false);
-		AddFloorSection("FloorGrassRight", rightBoxCenter, floorMaxX, floorMinZ, floorMaxZ,
+			"resources/textures/grass_side.png", false, false, false, true, false);
+		AddFloorSection("FloorGrassRight", rightBoxCenter, coreMaxX, coreMinZ, floorMaxZ,
 			"resources/textures/grass.png", &grassTop,
-			"resources/textures/grass_side.png", false, false, true);
+			"resources/textures/grass_side.png", false, false, false, true, false);
+
+		// The rear cap is one transition row followed by two grass rows.
+		// Flipping V puts grass on the rear edge and dirt toward the old floor.
+		// The corner image has grass on its top and right; flipping V, and U
+		// for the left corner, makes those grass edges meet at the rear corners.
+		AddFloorSection("FloorRearEdgeGrassLeft", coreMinX, leftBoxCenter,
+			rearTransitionMinZ, coreMinZ, "resources/textures/grass.png", &grassTop,
+			"resources/textures/grass_side.png", false, false, false, false, false);
+		AddFloorSection("FloorRearCornerLeft", leftBoxCenter, leftInnerEdge,
+			rearTransitionMinZ, coreMinZ, "resources/textures/grass_corner.png", &grassCorner,
+			"resources/textures/grass_side.png", true, false, false, false, false, true, true);
+		AddFloorSection("FloorRearTransition", leftInnerEdge, rightInnerEdge,
+			rearTransitionMinZ, coreMinZ, "resources/textures/grass_side.png", &transitionTexture,
+			"resources/textures/grass_side.png", false, false, false, false, false, false, true);
+		AddFloorSection("FloorRearCornerRight", rightInnerEdge, rightBoxCenter,
+			rearTransitionMinZ, coreMinZ, "resources/textures/grass_corner.png", &grassCorner,
+			"resources/textures/grass_side.png", true, false, false, false, false, false, true);
+		AddFloorSection("FloorRearEdgeGrassRight", rightBoxCenter, coreMaxX,
+			rearTransitionMinZ, coreMinZ, "resources/textures/grass.png", &grassTop,
+			"resources/textures/grass_side.png", false, false, false, false, false);
+		AddFloorSection("FloorRearGrass", coreMinX, coreMaxX, floorMinZ, rearTransitionMinZ,
+			"resources/textures/grass.png", &grassTop,
+			"resources/textures/grass_side.png", false, false, false, false, true);
+
+		// The side extensions are plain grass and span the complete new depth.
+		AddFloorSection("FloorSideGrassLeft", floorMinX, coreMinX, floorMinZ, floorMaxZ,
+			"resources/textures/grass.png", &grassTop,
+			"resources/textures/grass_side.png", false, true, false, true, true);
+		AddFloorSection("FloorSideGrassRight", coreMaxX, floorMaxX, floorMinZ, floorMaxZ,
+			"resources/textures/grass.png", &grassTop,
+			"resources/textures/grass_side.png", false, false, true, true, true);
 	}
 
 	void CreateShootingRange()
@@ -1560,15 +1721,20 @@ public:
 
 	static bool PointInsideTarget(const glm::vec3& point, float radius, float halfThickness)
 	{
+		constexpr int sides = 32;
 		constexpr float pi = 3.14159265359f;
-		const float apothem = radius * std::cos(pi / 8.0f);
-		const float diagonal = apothem * std::sqrt(2.0f);
+		const float apothem = radius * std::cos(pi / sides);
 		constexpr float epsilon = 1e-4f;
-		return std::abs(point.x) <= apothem + epsilon
-			&& std::abs(point.y) <= apothem + epsilon
-			&& std::abs(point.x + point.y) <= diagonal + epsilon
-			&& std::abs(point.x - point.y) <= diagonal + epsilon
-			&& std::abs(point.z) <= halfThickness + epsilon;
+		// This remains a whole-target test; individual rings are not classified.
+		for (int i = 0; i < sides; ++i)
+		{
+			const float angle = 2.0f * pi * (static_cast<float>(i) + 0.5f) / sides;
+			const float normalX = std::cos(angle);
+			const float normalY = std::sin(angle);
+			if (point.x * normalX + point.y * normalY > apothem + epsilon)
+				return false;
+		}
+		return std::abs(point.z) <= halfThickness + epsilon;
 	}
 
 	bool SweepArrowTarget(const ArrowShot& arrow, const TargetState& target,
@@ -1590,19 +1756,24 @@ public:
 			glm::vec3(-broadXY, -broadXY, -broadZ), glm::vec3(broadXY, broadXY, broadZ)))
 			return false;
 
-		std::vector<glm::vec3> vertices;
-		target.object->meshes[0]->GetPositions(vertices);
-		const auto& indices = target.object->meshes[0]->GetIndices();
 		float bestT = 1.1f;
 		bool found = false;
-		for (size_t i = 0; i + 2 < indices.size(); i += 3)
+		// All ring meshes belong to one target for now. Keep the nearest triangle
+		// hit across every mesh without classifying individual rings.
+		for (const auto& mesh : target.object->meshes)
 		{
-			float candidateT = 0.0f;
-			if (SegmentTriangleHit(p0, p1, vertices[indices[i]], vertices[indices[i + 1]],
-				vertices[indices[i + 2]], candidateT) && candidateT < bestT)
+			std::vector<glm::vec3> vertices;
+			mesh->GetPositions(vertices);
+			const auto& indices = mesh->GetIndices();
+			for (size_t i = 0; i + 2 < indices.size(); i += 3)
 			{
-				bestT = candidateT;
-				found = true;
+				float candidateT = 0.0f;
+				if (SegmentTriangleHit(p0, p1, vertices[indices[i]], vertices[indices[i + 1]],
+					vertices[indices[i + 2]], candidateT) && candidateT < bestT)
+				{
+					bestT = candidateT;
+					found = true;
+				}
 			}
 		}
 		if (!found)
@@ -1721,8 +1892,24 @@ public:
 		const float exitX = rangeCenter_.x + direction * rangeBoxCenterOffset_;
 		const glm::vec3 pos(entryX, lane.targetY, lane.z);
 		const glm::vec3 railPoint(entryX, lane.railY, lane.z);
-		auto target = AddMeshObject(targetName.c_str(), MakeOctagonalTargetMesh(),
-			{0.95f, 0.25f, 0.2f}, pos);
+		const float middleRadius = targetRadius_ * (2.0f / 3.0f);
+		const float innerRadius = targetRadius_ * (1.0f / 3.0f);
+		const glm::vec3 red{0.95f, 0.25f, 0.2f};
+		const glm::vec3 white{1.0f, 1.0f, 1.0f};
+		// All regions share one rigid root transform. Solid-color textures provide
+		// per-region colors because the renderer uses one objectColor for all meshes.
+		auto target = AddMeshObject(targetName.c_str(),
+			MakeTargetRegionMesh(middleRadius, targetRadius_, true), white, pos);
+		target->PushMesh(MakeTargetRegionMesh(innerRadius, middleRadius, false));
+		target->PushMesh(MakeTargetRegionMesh(0.0f, innerRadius, false));
+		auto configureRegion = [&](size_t index, const glm::vec3& color) {
+			auto& mesh = target->meshes[index];
+			mesh->SetColor(glm::vec4(color, 1.0f));
+			mesh->loadTexture(MakeSolidColorImage(color), fe::TextureScaling::Nearest);
+		};
+		configureRegion(0, red);
+		configureRegion(1, white);
+		configureRegion(2, red);
 		// SetSegment scales a unit cube, so the base mesh must also be unit-sized.
 		auto rod = AddCube("TargetRod", {0.30f, 0.18f, 0.08f}, 1.0f,
 			(pos + railPoint) * 0.5f);
@@ -1733,6 +1920,9 @@ public:
 		TargetState state;
 		state.object = target;
 		state.id = targetId;
+		state.zones[0] = TargetZoneInfo{TargetZone::OuterRing, middleRadius, targetRadius_, 0};
+		state.zones[1] = TargetZoneInfo{TargetZone::MiddleRing, innerRadius, middleRadius, 1};
+		state.zones[2] = TargetZoneInfo{TargetZone::InnerCircle, 0.0f, innerRadius, 2};
 		state.prevPos = pos;
 		state.prevOrientation = target->state.orientation;
 		state.velocity = glm::vec3(direction * targetRailSpeed_, 0.0f, 0.0f);
@@ -2449,8 +2639,8 @@ private:
 	float arrowMass_ = 0.15f;
 	float targetMass_ = 1.0f;
 	float momentumTransfer_ = 0.85f;
-	float targetRadius_ = 0.22f;
-	float targetThickness_ = 0.08f;
+	float targetRadius_ = 0.22f * 1.33f;
+	float targetThickness_ = 0.08f * 1.33f;
 	size_t nextTargetId_ = 1;
 
 	bool rangeCreated_ = false;
@@ -2482,6 +2672,8 @@ private:
 	struct TargetState {
 		std::shared_ptr<fe::Object> object;
 		size_t id = 0;
+		// Reserved for later per-zone hit registration and scoring.
+		std::array<TargetZoneInfo, 3> zones{};
 		glm::vec3 prevPos{0.0f};
 		glm::quat prevOrientation{1.0f, 0.0f, 0.0f, 0.0f};
 		glm::vec3 velocity{0.0f};
