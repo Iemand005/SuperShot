@@ -4,3 +4,6 @@ woulddb e nice to have like a space design or so I want satisfying graphical ani
 
 player is still too high. hatics are too intense and should be stopped when you let go without drawwing
 
+right controller haptics should be toned down but the threshold thuds smouh be increased in intensity
+\
+make arrro thinner 
