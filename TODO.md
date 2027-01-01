@@ -20,3 +20,5 @@ xr spawn balloons in room within bounds or not just do them
 ebxr w mimmersive like AR mode.
 
 Mobile AI i mean AR? like with arkit can browsers do that on ios probably is it with webxr I odnt know ill have to dig itnto that
+
+touching on ewb causese press event but toh hand press is diffeent differenetiate between
