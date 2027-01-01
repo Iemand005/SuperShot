@@ -1885,8 +1885,9 @@ public:
 		shot.velocity = aimDir * speed;
 		shot.life = arrowLifeSeconds_;
 		arrows_.push_back(std::move(shot));
-		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.15f + 0.75f * pullRatio, 0.06f);
-		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.10f + 0.35f * pullRatio, 0.05f);
+		// Release "thump": stronger on the bow hand, toned down on the draw hand.
+		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Left, 0.25f + 0.55f * pullRatio, 0.09f);
+		GetOpenXR().TriggerHaptic(fe::xr::OpenXR::Hand::Right, 0.08f + 0.25f * pullRatio, 0.05f);
 	}
 
 	void SpawnTarget()
