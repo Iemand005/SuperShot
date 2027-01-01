@@ -2630,7 +2630,7 @@ private:
 	float bowRodLength_ = 0.55f;
 	float bowHapticStep_ = 0.035f; // pull distance (m) between right-hand haptic thuds
 	int bowHapticLastStep_ = 0;
-	float arrowRadius_ = 0.025f;
+	float arrowRadius_ = 0.012f;
 	float arrowLength_ = 0.35f;
 	float arrowMaxSpeed_ = 65.0f;
 	float arrowLifeSeconds_ = 8.0f;
