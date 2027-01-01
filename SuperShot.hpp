@@ -62,6 +62,8 @@ public:
 			chunkManager->SetUseBatcherPath(true);
 		}
 #endif
+		// Lower default VR eye height so the player isn't too high off the ground.
+		playerHeight = 1.35f;
 		camera->SetPos(glm::vec3(0.0f, 70.0f, 0.0f));
 		camera->LookAt(glm::vec3(0.0f, 70.0f, -10.0f));
 	}
@@ -99,8 +101,6 @@ public:
 		// under the player and they float in the tunnel.
 		Update();
 
-
-		HandleXRInputs();
 		UpdateControllerCubes(dt);
 		UpdateInspectionGunSlides(dt);
 		UpdateProjectilesAndTargets(dt);
@@ -115,7 +115,6 @@ public:
 	void UpdateXR(float dt) override
 	{
 		// Terrain is disabled; keep the player floating in the tunnel.
-		HandleXRInputs();
 		UpdateControllerCubes(dt);
 		UpdateInspectionGunSlides(dt);
 		UpdateProjectilesAndTargets(dt);
@@ -2045,8 +2044,7 @@ public:
 		const float centerOffset = player && player->physicsCharacter
 			? player->physicsCharacter->GetCenterOffset()
 			: playerHeight * 0.5f;
-		// Lower the VR head so the player doesn't feel too high off the ground.
-		positionOffset.y = (playerHeight - centerOffset) - 0.35f;
+		positionOffset.y = playerHeight - centerOffset;
 	}
 
 	void UpdateLoadedChunks()
@@ -2273,7 +2271,7 @@ public:
 		if (ImGui::CollapsingHeader("Player"))
 		{
 			ImGui::SliderFloat("VR Eye Height", &playerHeight, 1.0f, 2.2f, "%.2f m");
-			ImGui::Text("VR origin offset: %.2f m (includes -0.35 m head drop)", positionOffset.y);
+			ImGui::Text("VR origin offset: %.2f m", positionOffset.y);
 		}
 		if (ImGui::CollapsingHeader("Tunnel"))
 		{
