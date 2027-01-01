@@ -1657,7 +1657,7 @@ public:
 		ImGui::Begin("ScreenHUD", nullptr,
 			ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
 			ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings);
-		const ImVec2 center = displaySize * 0.5f;
+		const ImVec2 center(displaySize.x * 0.5f, displaySize.y * 0.5f);
 		auto* drawList = ImGui::GetWindowDrawList();
 		drawList->AddCircle(center, 3.0f, IM_COL32(255, 255, 255, 190), 12, 1.5f);
 		if (screenChargeActive_) {
@@ -1670,8 +1670,8 @@ public:
 			for (int i = 0; i < litSegments; ++i) {
 				const float a0 = -0.5f * pi + 2.0f * pi * static_cast<float>(i) / segments;
 				const float a1 = -0.5f * pi + 2.0f * pi * static_cast<float>(i + 1) / segments;
-				drawList->AddLine(center + ImVec2(std::cos(a0), std::sin(a0)) * radius,
-					center + ImVec2(std::cos(a1), std::sin(a1)) * radius, color, 3.0f);
+				drawList->AddLine(ImVec2(center.x + std::cos(a0) * radius, center.y + std::sin(a0) * radius),
+					ImVec2(center.x + std::cos(a1) * radius, center.y + std::sin(a1) * radius), color, 3.0f);
 			}
 		}
 		ImGui::End();
