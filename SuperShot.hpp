@@ -154,6 +154,7 @@ public:
 		if (tunnelEnabled_) CreateTunnel();
 		CreateBow();
 		CreateGunInspection();
+		CreateSky();
 	}
 
 	glm::vec3 TunnelCenter() const { return player ? player->state.position + glm::vec3(0.0f, 1.0f, 0.0f) : camera->GetPos(); }
@@ -976,6 +977,49 @@ public:
 		roof->PushMesh(std::move(wideMesh));
 		roof->PushMesh(std::move(edgeMesh));
 		scene->AddObject(roof);
+	}
+
+	static fe::ImageData MakeSkyTexture() {
+		fe::ImageData image;
+		image.width = 64;
+		image.height = 64;
+		image.channels = 4;
+		image.pixels.resize(static_cast<size_t>(image.width) * image.height * image.channels);
+		auto toByte = [](float value) {
+			return static_cast<unsigned char>(std::lround(glm::clamp(value, 0.0f, 1.0f) * 255.0f));
+		};
+		for (int y = 0; y < image.height; ++y) {
+			const float t = static_cast<float>(y) / static_cast<float>(image.height - 1);
+			const glm::vec3 color = glm::mix(glm::vec3(0.20f, 0.45f, 0.85f), glm::vec3(0.55f, 0.78f, 1.0f), t);
+			for (int x = 0; x < image.width; ++x) {
+				const size_t i = (static_cast<size_t>(y) * image.width + x) * image.channels;
+				image.pixels[i] = toByte(color.r);
+				image.pixels[i + 1] = toByte(color.g);
+				image.pixels[i + 2] = toByte(color.b);
+				image.pixels[i + 3] = 255;
+			}
+		}
+		return image;
+	}
+
+	void CreateSky() {
+		if (!scene || sky_) return;
+		const float centerX = (floorMinX_ + floorMaxX_) * 0.5f;
+		const float centerZ = (floorMinZ_ + floorMaxZ_) * 0.5f;
+		const float width = floorMaxX_ - floorMinX_, depth = floorMaxZ_ - floorMinZ_;
+		constexpr float skyMargin = 800.0f;
+		constexpr float skyHeight = 48.0f;
+		const float skyWidth = width + skyMargin * 2.0f, skyDepth = depth + skyMargin * 2.0f;
+		const float skyCenterY = rangeGroundY_ + skyHeight * 0.5f;
+		auto skyMesh = fe::Primitives::GenerateCube(
+			{fe::PlaneDirection::Top, fe::PlaneDirection::Front, fe::PlaneDirection::Back,
+				fe::PlaneDirection::Left, fe::PlaneDirection::Right}, fe::Primitives::defaultUVs);
+		skyMesh.loadTexture(MakeSkyTexture(), fe::TextureScaling::Linear);
+		sky_ = AddMeshObject("Sky", std::move(skyMesh), glm::vec3(1.0f), {centerX, skyCenterY, centerZ});
+		sky_->SetScale({skyWidth, skyHeight, skyDepth});
+		sky_->reverseWinding = true;
+		sky_->boundingCenterOffset = glm::vec3(0.0f);
+		sky_->boundingRadius = glm::length(glm::vec3(skyWidth * 0.5f, skyHeight * 0.5f, skyDepth * 0.5f));
 	}
 
 	void CreateShootingRange() {
@@ -2068,4 +2112,6 @@ private:
 	std::vector<ArrowShot> arrows_;
 	std::vector<TargetState> targets_;
 	float targetSpawnTimer_ = 0.5f;
+
+	std::shared_ptr<fe::Object> sky_;
 };
