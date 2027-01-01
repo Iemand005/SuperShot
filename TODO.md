@@ -7,3 +7,12 @@ player is still too high. hatics are too intense and should be stopped when you 
 right controller haptics should be toned down but the threshold thuds smouh be increased in intensity
 \
 make arrro thinner 
+
+Y button for hot reload
+X button for immersiv mode
+
+emebed imgui into the cene byrendering it on a texture
+compositr layer support
+ray cast transforms for UI
+
+xr spawn balloons in room within bounds or not just do them
