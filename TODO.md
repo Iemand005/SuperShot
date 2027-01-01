@@ -24,3 +24,5 @@ Mobile AI i mean AR? like with arkit can browsers do that on ios probably is it 
 touching on ewb causese press event but toh hand press is diffeent differenetiate between
 
 arrows should rotate and point int the direction they're flying
+
+stretch souond should only start once the threshld is reaached aka the arrow becomes fireable
