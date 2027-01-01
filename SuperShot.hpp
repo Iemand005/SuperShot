@@ -78,7 +78,7 @@ public:
 		}
 #endif
 		// Lower default VR eye height so the player isn't too high off the ground.
-		playerHeight = 1.35f;
+		playerHeight = 1.2f;
 		camera->SetPos(glm::vec3(0.0f, 70.0f, 0.0f));
 		camera->LookAt(glm::vec3(0.0f, 70.0f, -10.0f));
 	}
