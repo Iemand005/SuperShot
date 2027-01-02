@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 #include <deque>
+#include <exception>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -36,10 +37,20 @@
 #include <emscripten/emscripten.h>
 #endif
 
+#if defined(__ANDROID__)
+#include <GLES3/gl31.h>
+#include <GLES3/gl3ext.h>
+#elif defined(__EMSCRIPTEN__)
+#include <GLES3/gl3.h>
+#else
+#include <glad/glad.h>
+#endif
+
 class SuperFlight : public fe::EditableGame {
 	enum class TargetZone { OuterRing, MiddleRing, InnerCircle };
 	struct TargetZoneInfo { TargetZone zone; float innerRadius, outerRadius; size_t meshIndex; };
 	struct FadeState { float fadeRemaining = 0.0f, alpha = 1.0f; bool fading = false; };
+	struct Shockwave { glm::vec3 worldPos{0.0f}; double startTime = 0.0; };
 
 	struct HandRig {
 		std::shared_ptr<fe::Object> cube;
@@ -104,6 +115,22 @@ public:
 		playerHeight = 1.2f;
 		camera->SetPos(glm::vec3(0.0f, 70.0f, 0.0f));
 		camera->LookAt(glm::vec3(0.0f, 70.0f, -10.0f));
+	}
+
+	~SuperFlight() override {
+		if (!useVulkan && !windows.empty()) getWindow<fe::SDLWindow>()->MakeCurrentGLContext();
+		ReleaseShockwaveTarget();
+		if (shockwaveVao_) glDeleteVertexArrays(1, &shockwaveVao_);
+	}
+
+	void triggerShockwave(const glm::vec3& worldPos) {
+		const double now = fpsCounter.getTime();
+		if (shockwaveCount_ == maxShockwaves_) {
+			for (size_t i = 0; i + 1 < maxShockwaves_; ++i) shockwaves_[i] = shockwaves_[i + 1];
+		} else {
+			++shockwaveCount_;
+		}
+		shockwaves_[shockwaveCount_ - 1] = Shockwave{worldPos, now};
 	}
 
 	void Init() override {
@@ -1236,6 +1263,7 @@ public:
 		const glm::vec3 targetPosition = target.object->state.position;
 		const glm::quat targetOrientation = target.object->state.orientation;
 		const glm::vec3 hitWorld = targetPosition + targetOrientation * hitLocal;
+		triggerShockwave(hitWorld);
 		const glm::quat arrowOrientation = arrow.object->state.orientation;
 		const glm::vec3 arrowCenter = hitWorld - arrowOrientation * glm::vec3(0.0f, 0.0f, arrowLength_ * 0.5f);
 		const glm::vec3 incomingVelocity = arrow.velocity;
@@ -1560,6 +1588,89 @@ public:
 #endif
 	}
 
+	// NEW: redirect the 3D scene into an offscreen color+depth target before clear()/RenderScene().
+	void OnBeforeScene() override {
+		if (useVulkan || !renderDevice) return;
+		auto* window = getWindow<fe::SDLWindow>();
+		if (!window) return;
+		window->MakeCurrentGLContext();
+		const fe::WindowSize fb = window->GetFramebufferSize();
+		if (fb.width <= 0 || fb.height <= 0) return;
+		EnsureShockwaveTarget(fb.width, fb.height);
+		if (!shockwaveFramebuffer_) return;
+		glGetIntegerv(GL_FRAMEBUFFER_BINDING, &shockwaveSavedFbo_);
+		glGetIntegerv(GL_VIEWPORT, shockwaveSavedViewport_);
+		renderDevice->Resize(fb.width, fb.height);
+		// OpenGLRenderDevice::CreateFramebuffer packs the GL FBO name in the low 32 bits.
+		renderDevice->BindFramebuffer(static_cast<int>(shockwaveFramebuffer_ & 0xFFFFFFFFULL));
+		shockwaveBound_ = true;
+	}
+
+	// NEW: draw the fullscreen shockwave triangle after the scene and before drawUI().
+	void OnAfterScene() override {
+		RestoreShockwaveFramebuffer();
+		if (useVulkan || !renderDevice || !camera || !shockwaveFramebuffer_ || !shockwaveShader_ || !shockwaveShader_->IsLinked()) return;
+		auto* window = getWindow<fe::SDLWindow>();
+		if (!window) return;
+		const fe::WindowSize fb = window->GetFramebufferSize();
+		if (fb.width <= 0 || fb.height <= 0) return;
+
+		const double now = fpsCounter.getTime();
+		constexpr float waveLifetime = 4.0f;
+		size_t alive = 0;
+		for (size_t i = 0; i < shockwaveCount_; ++i) {
+			const float age = static_cast<float>(now - shockwaves_[i].startTime);
+			if (age < 0.0f || age > waveLifetime) continue;
+			shockwaves_[alive++] = shockwaves_[i];
+		}
+		shockwaveCount_ = alive;
+
+		float waveData[maxShockwaves_ * 4] = {};
+		int activeCount = 0;
+		const glm::mat4 viewProj = camera->GetProjectionMatrix() * camera->GetViewMatrix();
+		for (size_t i = 0; i < shockwaveCount_; ++i) {
+			const glm::vec4 clip = viewProj * glm::vec4(shockwaves_[i].worldPos, 1.0f);
+			if (clip.w <= 0.0f) continue;
+			const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+			waveData[activeCount * 4 + 0] = ndc.x * 0.5f + 0.5f;
+			waveData[activeCount * 4 + 1] = ndc.y * 0.5f + 0.5f;
+			waveData[activeCount * 4 + 2] = static_cast<float>(now - shockwaves_[i].startTime);
+			waveData[activeCount * 4 + 3] = 1.0f;
+			++activeCount;
+		}
+
+		GLboolean depthTest = glIsEnabled(GL_DEPTH_TEST);
+		GLboolean cullFace = glIsEnabled(GL_CULL_FACE);
+		GLboolean blend = glIsEnabled(GL_BLEND);
+		GLint prevProgram = 0, prevVao = 0, prevActiveTexture = 0, prevTexture = 0;
+		glGetIntegerv(GL_CURRENT_PROGRAM, &prevProgram);
+		glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prevVao);
+		glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActiveTexture);
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTexture);
+
+		glDisable(GL_DEPTH_TEST);
+		glDisable(GL_CULL_FACE);
+		glDisable(GL_BLEND);
+		shockwaveShader_->Use();
+		const GLuint program = shockwaveShader_->getId();
+		glUniform1i(glGetUniformLocation(program, "sceneTexture"), 0);
+		glUniform1f(glGetUniformLocation(program, "aspect"), static_cast<float>(fb.width) / static_cast<float>(fb.height));
+		glUniform1i(glGetUniformLocation(program, "waveCount"), activeCount);
+		glUniform4fv(glGetUniformLocation(program, "waves"), static_cast<GLsizei>(maxShockwaves_), waveData);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(shockwaveColorTexture_));
+		glBindVertexArray(shockwaveVao_);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+
+		glBindVertexArray(prevVao);
+		glBindTexture(GL_TEXTURE_2D, prevTexture);
+		glActiveTexture(static_cast<GLenum>(prevActiveTexture));
+		glUseProgram(static_cast<GLuint>(prevProgram));
+		if (depthTest) glEnable(GL_DEPTH_TEST);
+		if (cullFace) glEnable(GL_CULL_FACE);
+		if (blend) glEnable(GL_BLEND);
+	}
+
 	void ProcessInput() {
 		SDL_Event event;
 		auto* window = getWindow<fe::SDLWindow>();
@@ -1587,7 +1698,10 @@ public:
 				}
 				break;
 			case SDL_EVENT_WINDOW_RESIZED:
-			case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: Redraw(); break;
+			case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+				ResizeShockwaveTarget();
+				Redraw();
+				break;
 			case SDL_EVENT_MOUSE_MOTION:
 				if (!xrRunning && event.motion.which != SDL_TOUCH_MOUSEID && window->IsCapturingMouse())
 					look(static_cast<float>(event.motion.xrel), static_cast<float>(event.motion.yrel), 0.1f);
@@ -1741,6 +1855,112 @@ public:
 	}
 
 private:
+	// NEW: inline post-process shader matching the engine's GL330 / GLES300 conventions.
+	void InitShockwavePostProcess() {
+		if (shockwaveShader_) return;
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+		const std::string header = "#version 300 es\nprecision highp float;\nprecision highp sampler2D;\n";
+#else
+		const std::string header = "#version 330 core\n";
+#endif
+		const std::string vertexSource = header + R"(
+out vec2 vUv;
+void main()
+{
+    vec2 p = vec2(gl_VertexID == 1 ? 2.0 : 0.0, gl_VertexID == 2 ? 2.0 : 0.0);
+    vUv = p;
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+		const std::string fragmentSource = header + R"(
+in vec2 vUv;
+out vec4 FragColor;
+uniform sampler2D sceneTexture;
+uniform float aspect;
+uniform int waveCount;
+uniform vec4 waves[8];
+
+void main()
+{
+    vec2 uv = vUv;
+    vec2 offset = vec2(0.0);
+    for (int i = 0; i < 8; ++i)
+    {
+        if (i >= waveCount) break;
+        vec2 d = uv - waves[i].xy;
+        d.x *= aspect;
+        float dist = length(d);
+        float age = waves[i].z;
+        float x = dist - age * 0.5;
+        float wave = sin(x * 60.0) * exp(-x * x * 200.0) * exp(-age * 2.0);
+        vec2 waveOffset = dist > 1e-6 ? (d / dist) * (wave * 0.03) : vec2(0.0);
+        waveOffset.x /= aspect;
+        offset += waveOffset;
+    }
+    FragColor = texture(sceneTexture, clamp(uv + offset, 0.0, 1.0));
+}
+)";
+		shockwaveShader_ = std::make_unique<fe::ShaderProgram>();
+		bool ok = false;
+		try {
+			ok = shockwaveShader_->LoadShaderTexts(vertexSource, fragmentSource);
+		} catch (const std::exception& e) {
+			fe::LogWarning("[SuperShot] Shockwave shader link failed: %s", e.what());
+		}
+		if (!ok) {
+			fe::LogWarning("[SuperShot] Shockwave shader failed to compile");
+			shockwaveShader_.reset();
+			return;
+		}
+		glGenVertexArrays(1, &shockwaveVao_);
+	}
+
+	void ReleaseShockwaveTarget() {
+		if (renderDevice && shockwaveFramebuffer_) renderDevice->DestroyFramebuffer(shockwaveFramebuffer_);
+		if (renderDevice && shockwaveColorTexture_) renderDevice->DestroyColorAttachment(shockwaveColorTexture_);
+		shockwaveFramebuffer_ = 0;
+		shockwaveColorTexture_ = 0;
+		shockwaveWidth_ = 0;
+		shockwaveHeight_ = 0;
+	}
+
+	void EnsureShockwaveTarget(int width, int height) {
+		if (useVulkan || !renderDevice || width <= 0 || height <= 0) return;
+		if (!shockwaveShader_) InitShockwavePostProcess();
+		if (!shockwaveShader_) return;
+		if (shockwaveFramebuffer_ && width == shockwaveWidth_ && height == shockwaveHeight_) return;
+		ReleaseShockwaveTarget();
+		shockwaveColorTexture_ = renderDevice->CreateColorAttachment(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+		if (!shockwaveColorTexture_) return;
+		glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(shockwaveColorTexture_));
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		shockwaveFramebuffer_ = renderDevice->CreateFramebuffer(shockwaveColorTexture_,
+			static_cast<uint32_t>(width), static_cast<uint32_t>(height), 0, GL_DEPTH_COMPONENT24);
+		shockwaveWidth_ = width;
+		shockwaveHeight_ = height;
+	}
+
+	void ResizeShockwaveTarget() {
+		if (useVulkan || !renderDevice) return;
+		auto* window = getWindow<fe::SDLWindow>();
+		if (!window) return;
+		const fe::WindowSize fb = window->GetFramebufferSize();
+		if (fb.width <= 0 || fb.height <= 0) return;
+		ReleaseShockwaveTarget();
+		EnsureShockwaveTarget(fb.width, fb.height);
+	}
+
+	void RestoreShockwaveFramebuffer() {
+		if (!shockwaveBound_) return;
+		if (renderDevice) renderDevice->BindFramebuffer(shockwaveSavedFbo_);
+		glViewport(shockwaveSavedViewport_[0], shockwaveSavedViewport_[1], shockwaveSavedViewport_[2], shockwaveSavedViewport_[3]);
+		shockwaveBound_ = false;
+	}
+
 	void InitSoundEffects() {
 		if (audio_.loadFile("bow_draw", "Sounds/bow_draw.mp3")) audio_.setLooping("bow_draw", false);
 		audio_.loadFile("bow_release", "Sounds/bow_release.mp3");
@@ -1820,4 +2040,15 @@ private:
 	std::vector<ArrowShot> arrows_;
 	std::vector<TargetState> targets_;
 	float targetSpawnTimer_ = 0.5f;
+
+	static constexpr size_t maxShockwaves_ = 8;
+	std::array<Shockwave, maxShockwaves_> shockwaves_{};
+	size_t shockwaveCount_ = 0;
+	uint64_t shockwaveColorTexture_ = 0, shockwaveFramebuffer_ = 0;
+	int shockwaveWidth_ = 0, shockwaveHeight_ = 0;
+	GLint shockwaveSavedFbo_ = 0;
+	GLint shockwaveSavedViewport_[4] = {0, 0, 0, 0};
+	bool shockwaveBound_ = false;
+	std::unique_ptr<fe::ShaderProgram> shockwaveShader_;
+	GLuint shockwaveVao_ = 0;
 };
