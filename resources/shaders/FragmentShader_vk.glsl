@@ -16,7 +16,16 @@ layout(binding = 1) uniform sampler2D ourTexture;
 
 void main()
 {
-    vec4 baseColor = texture(ourTexture, TexCoord) * ObjectColor;
+    vec4 texel = texture(ourTexture, TexCoord);
+
+    // LocalClouds uses negative ObjectColor alpha as an unlit-material flag.
+    if (ObjectColor.a < 0.0)
+    {
+        FragColor = vec4(vec3(1.0), texel.a * abs(ObjectColor.a));
+        return;
+    }
+
+    vec4 baseColor = texel * ObjectColor;
 
     vec3 norm = normalize(Normal);
     vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
