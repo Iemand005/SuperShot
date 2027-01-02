@@ -369,16 +369,39 @@ public:
 		return fe::Mesh<>(std::move(vertices), std::move(indices));
 	}
 
-	fe::Mesh<> MakeArrowMesh() const {
-		std::vector<fe::Vertex> vertices;
-		std::vector<unsigned int> indices;
-		const float tailZ = -arrowLength_ * 0.5f, headLength = std::min(0.10f, arrowLength_ * 0.30f), shaftLength = arrowLength_ - headLength;
-		AppendBox(vertices, indices, {0.0f, 0.0f, tailZ + shaftLength * 0.5f}, {arrowRadius_ * 2.0f, arrowRadius_ * 2.0f, shaftLength});
-		AppendTransformedMesh(vertices, indices, MakeConeMesh(arrowRadius_ * 1.8f, headLength), {0.0f, 0.0f, tailZ + shaftLength}, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
-		const float finLength = arrowLength_ * 0.18f, finZ = tailZ + finLength * 0.65f;
-		AppendBox(vertices, indices, {0.0f, 0.0f, finZ}, {0.003f, arrowRadius_ * 3.0f, finLength});
-		AppendBox(vertices, indices, {0.0f, 0.0f, finZ}, {0.003f, arrowRadius_ * 3.0f, finLength}, glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
-		return fe::Mesh<>(std::move(vertices), std::move(indices));
+	std::shared_ptr<fe::Object> MakeArrowObject(const char* name, const glm::vec3& position) {
+		const float tailZ = -arrowLength_ * 0.50f, headLength = std::min(0.10f, arrowLength_ * 0.2f), shaftLength = arrowLength_ - headLength;
+		std::vector<fe::Vertex> shaftVertices, tipVertices, fletchingVertices;
+		std::vector<unsigned int> shaftIndices, tipIndices, fletchingIndices;
+
+		AppendBox(shaftVertices, shaftIndices, {0.0f, 0.0f, tailZ + shaftLength * 0.5f}, {arrowRadius_ * 2.0f, arrowRadius_ * 2.0f, shaftLength});
+		AppendTransformedMesh(tipVertices, tipIndices, MakeConeMesh(arrowRadius_ * 1.5f, headLength), {0.0f, 0.0f, tailZ + shaftLength}, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+
+		const float finLength = arrowLength_ * 0.12f, finZ = tailZ + finLength * 0.8f;
+		AppendBox(fletchingVertices, fletchingIndices, {0.0f, 0.0f, finZ}, {0.003f, arrowRadius_ * 4.2f, finLength});
+		AppendBox(fletchingVertices, fletchingIndices, {0.0f, 0.0f, finZ}, {0.003f, arrowRadius_ * 4.2f, finLength}, glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
+
+		auto object = std::make_shared<fe::Object>(fe::Mesh<>(std::move(shaftVertices), std::move(shaftIndices)));
+		object->name = name;
+		object->isStatic = true;
+		TintFirstMesh(*object, {0.90f, 0.88f, 0.72f});
+
+		// The renderer takes RGB from each Object, so use child objects for independent part colors.
+		auto tip = std::make_unique<fe::Object>(fe::Mesh<>(std::move(tipVertices), std::move(tipIndices)));
+		tip->name = "ArrowTip";
+		tip->isStatic = true;
+		TintFirstMesh(*tip, {0.15f, 0.15f, 0.15f});
+		object->AddChild(std::move(tip));
+
+		auto fletchings = std::make_unique<fe::Object>(fe::Mesh<>(std::move(fletchingVertices), std::move(fletchingIndices)));
+		fletchings->name = "ArrowFletchings";
+		fletchings->isStatic = true;
+		TintFirstMesh(*fletchings, {1.0f, 1.0f, 1.0f});
+		object->AddChild(std::move(fletchings));
+
+		object->SetPosition(position);
+		scene->AddObject(object);
+		return object;
 	}
 
 	static fe::ImageData MakeSolidColorImage(const glm::vec3& color) {
@@ -502,10 +525,10 @@ public:
 		bowRod_->isStatic = true;
 		bowRod_->visible = false;
 		scene->AddObject(bowRod_);
-		bowGrip_ = AddChildCube(*bowRod_, "BowGrip", {0.45f, 0.28f, 0.14f});
+		bowGrip_ = AddChildCube(*bowRod_, "BowGrip", {0.45f, 0.05f, 0.12f});
 		for (auto& part : bowLimbParts_) part = AddChildCube(*bowRod_, "BowLimb", {0.45f, 0.28f, 0.14f});
 		for (auto& part : bowStringParts_) part = AddChildCube(*bowRod_, "BowString", {0.82f, 0.78f, 0.62f});
-		bowArrow_ = AddMeshObject("BowArrow", MakeArrowMesh(), {0.90f, 0.88f, 0.72f}, playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
+		bowArrow_ = MakeArrowObject("BowArrow", playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
 		bowArrow_->visible = false;
 	}
 
@@ -1415,7 +1438,7 @@ public:
 		bowRod_->SetOrientation(pointerOrient);
 		bowRod_->SetScale(glm::vec3(1.0f));
 		bowRod_->visible = leftActive;
-		if (bowGrip_) bowGrip_->SetScale(glm::vec3(0.05f, 0.12f, 0.045f));
+		if (bowGrip_) bowGrip_->SetScale(glm::vec3(0.03f, 0.12f, 0.03f));
 
 		const float halfLength = bowRodLength_ * 0.5f;
 		const glm::vec3 nockLocal(0.0f, 0.0f, bowCurve - bowPull_);
@@ -1491,7 +1514,7 @@ public:
 		bowRod_->SetOrientation(screenAimRot);
 		bowRod_->SetScale(glm::vec3(1.0f));
 		bowRod_->visible = true;
-		if (bowGrip_) bowGrip_->SetScale(glm::vec3(0.05f, 0.12f, 0.045f));
+		if (bowGrip_) bowGrip_->SetScale(glm::vec3(0.024f, 0.12f, 0.036f));
 
 		const float halfLength = bowRodLength_ * 0.5f;
 		const glm::vec3 nockLocal(0.0f, 0.0f, bowCurve - screenPull_);
@@ -1597,7 +1620,7 @@ public:
 		if (pullRatio <= 0.01f || glm::length(dir) < 1e-6f) return;
 		audio_.play("bow_release", fe::Random::NextFloat(0.9f, 1.1f));
 		const glm::vec3 aimDir = glm::normalize(dir);
-		auto arrow = AddMeshObject("Arrow", MakeArrowMesh(), {0.90f, 0.88f, 0.72f}, spawnPos);
+		auto arrow = MakeArrowObject("Arrow", spawnPos);
 		arrow->isStatic = false;
 		arrow->SetScale(glm::vec3(1.0f));
 		arrow->SetOrientation(RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), aimDir));
@@ -2333,7 +2356,7 @@ void main()
 	SDL_FingerID touchFingerId_ = 0;
 	float screenChargeTime_ = 0.0f, screenPull_ = 0.0f, screenChargeDuration_ = 0.85f;
 
-	float arrowRadius_ = 0.012f, arrowLength_ = 0.35f, arrowMaxSpeed_ = 65.0f, arrowLifeSeconds_ = 8.0f;
+	float arrowRadius_ = 0.006f, arrowLength_ = 0.55f, arrowMaxSpeed_ = 65.0f, arrowLifeSeconds_ = 8.0f;
 	float fadeDuration_ = 1.5f, gravityStrength_ = 20.0f, arrowMass_ = 0.15f, targetMass_ = 1.0f, momentumTransfer_ = 0.85f;
 	float targetRadius_ = 0.22f * 1.33f, targetThickness_ = 0.08f * 1.33f;
 	size_t nextTargetId_ = 1;
