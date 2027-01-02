@@ -880,7 +880,7 @@ public:
 				std::vector<fe::Vertex> vertices;
 				std::vector<unsigned int> indices;
 			};
-			std::array<TileBatch, wallTextureCount * 3> batches{};
+			std::array<TileBatch, 9> batches{}; // wallTextureCount(3) * 3; literal avoids captured-constexpr template issue
 
 			for (int face = 0; face < 6; ++face) {
 				const int uAxis = axisU[face], vAxis = axisV[face];
