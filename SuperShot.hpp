@@ -1415,7 +1415,7 @@ public:
 		bowRod_->SetOrientation(pointerOrient);
 		bowRod_->SetScale(glm::vec3(1.0f));
 		bowRod_->visible = leftActive;
-		if (bowGrip_) bowGrip_->SetScale(glm::vec3(0.05f, 0.12f, 0.045f));
+		if (bowGrip_) bowGrip_->SetScale(glm::vec3(0.03f, 0.12f, 0.03f));
 
 		const float halfLength = bowRodLength_ * 0.5f;
 		const glm::vec3 nockLocal(0.0f, 0.0f, bowCurve - bowPull_);
@@ -1491,7 +1491,7 @@ public:
 		bowRod_->SetOrientation(screenAimRot);
 		bowRod_->SetScale(glm::vec3(1.0f));
 		bowRod_->visible = true;
-		if (bowGrip_) bowGrip_->SetScale(glm::vec3(0.05f, 0.12f, 0.045f));
+		if (bowGrip_) bowGrip_->SetScale(glm::vec3(0.024f, 0.12f, 0.036f));
 
 		const float halfLength = bowRodLength_ * 0.5f;
 		const glm::vec3 nockLocal(0.0f, 0.0f, bowCurve - screenPull_);
