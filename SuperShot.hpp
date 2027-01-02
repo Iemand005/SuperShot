@@ -1979,12 +1979,14 @@ public:
 			case SDL_EVENT_QUIT: window->PrepareClose(); break;
 			case SDL_EVENT_MOUSE_BUTTON_DOWN:
 				if (!xrRunning && event.button.which != SDL_TOUCH_MOUSEID && event.button.button == SDL_BUTTON_LEFT && !uiCaptures) {
+					mouseDragActive_ = true;
 					if (!window->IsCapturingMouse()) window->StartMouseCapture();
 					if (!touchActive_) BeginScreenCharge(false);
 				}
 				break;
 			case SDL_EVENT_MOUSE_BUTTON_UP:
 				if (!xrRunning && event.button.which != SDL_TOUCH_MOUSEID && event.button.button == SDL_BUTTON_LEFT && !uiCaptures) {
+					mouseDragActive_ = false;
 					if (screenChargeActive_ && !screenChargeTouch_) ReleaseScreenCharge();
 				}
 				break;
@@ -1994,10 +1996,12 @@ public:
 				Redraw();
 				break;
 			case SDL_EVENT_MOUSE_MOTION:
-				if (!xrRunning && event.motion.which != SDL_TOUCH_MOUSEID && window->IsCapturingMouse())
+				if (!xrRunning && event.motion.which != SDL_TOUCH_MOUSEID && window->IsCapturingMouse() && mouseDragActive_ && (event.motion.state & SDL_BUTTON_LMASK))
 					look(static_cast<float>(event.motion.xrel), static_cast<float>(event.motion.yrel), 0.1f);
 				break;
 			case SDL_EVENT_FINGER_DOWN:
+				if (event.tfinger.touchID == SDL_MOUSE_TOUCHID)
+					break;
 				if (!xrRunning && !uiCaptures && !touchActive_) {
 					touchActive_ = true;
 					touchFingerId_ = event.tfinger.fingerID;
@@ -2005,11 +2009,15 @@ public:
 				}
 				break;
 			case SDL_EVENT_FINGER_MOTION:
+				if (event.tfinger.touchID == SDL_MOUSE_TOUCHID)
+					break;
 				if (!xrRunning && touchActive_ && event.tfinger.fingerID == touchFingerId_)
 					look(event.tfinger.dx * window->width, event.tfinger.dy * window->height, 0.18f);
 				break;
 			case SDL_EVENT_FINGER_UP:
 			case SDL_EVENT_FINGER_CANCELED:
+				if (event.tfinger.touchID == SDL_MOUSE_TOUCHID)
+					break;
 				if (touchActive_ && event.tfinger.fingerID == touchFingerId_) {
 					touchActive_ = false;
 					if (!xrRunning && event.type == SDL_EVENT_FINGER_UP && !uiCaptures && screenChargeActive_) ReleaseScreenCharge();
@@ -2017,6 +2025,7 @@ public:
 				}
 				break;
 			case SDL_EVENT_WINDOW_FOCUS_LOST:
+				mouseDragActive_ = false;
 				touchActive_ = false;
 				CancelScreenCharge();
 				break;
@@ -2033,6 +2042,7 @@ public:
 			}
 		}
 		if (window->IsKeyDown(SDL_SCANCODE_ESCAPE) || ImGui::GetIO().WantCaptureMouse) {
+			mouseDragActive_ = false;
 			CancelScreenCharge();
 			window->StopMouseCapture();
 		}
@@ -2311,7 +2321,7 @@ void main()
 	float bowGrabRadius_ = 0.30f, bowRodLength_ = 0.55f, bowHapticStep_ = 0.035f;
 	int bowHapticLastStep_ = 0;
 
-	bool screenChargeActive_ = false, screenChargeTouch_ = false, touchActive_ = false;
+	bool screenChargeActive_ = false, screenChargeTouch_ = false, touchActive_ = false, mouseDragActive_ = false;
 	SDL_FingerID touchFingerId_ = 0;
 	float screenChargeTime_ = 0.0f, screenPull_ = 0.0f, screenChargeDuration_ = 0.85f;
 
