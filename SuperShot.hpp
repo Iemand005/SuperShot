@@ -1230,6 +1230,15 @@ public:
 #endif
 		}
 		if (xr.ConsumeButtonPress(fe::xr::OpenXR::Button::X)) {
+#ifdef FE_INCLUDE_WEBXR
+			if (!GetOpenXR().IsSessionRunning()) {
+				// X enters immersive AR on WebXR (with a VR fallback if the
+				// browser has no immersive-ar support).
+				EnableAR();
+				fe::Log("[SuperShot] X pressed: requesting WebXR AR session");
+				return;
+			}
+#endif
 			if (IsPassthroughSupported()) {
 				TogglePassthrough();
 				fe::Log(std::string("[SuperShot] X pressed: passthrough ") + (IsPassthroughEnabled() ? "on" : "off"));
