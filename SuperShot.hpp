@@ -181,6 +181,7 @@ public:
 		if (tunnelEnabled_) CreateTunnel();
 		CreateBow();
 		CreateGunInspection();
+		CreateSky();
 	}
 
 	glm::vec3 TunnelCenter() const { return player ? player->state.position + glm::vec3(0.0f, 1.0f, 0.0f) : camera->GetPos(); }
@@ -386,6 +387,48 @@ public:
 		auto toByte = [](float value) { return static_cast<unsigned char>(std::lround(glm::clamp(value, 0.0f, 1.0f) * 255.0f)); };
 		image.pixels = {toByte(color.r), toByte(color.g), toByte(color.b), 255};
 		return image;
+	}
+
+	static glm::vec3 AverageImageColor(const fe::ImageData& image) {
+		if (image.channels < 3 || image.pixels.empty()) return {0.42f, 0.25f, 0.12f};
+		glm::vec3 sum{0.0f};
+		size_t count = 0;
+		for (size_t i = 0; i + 2 < image.pixels.size(); i += image.channels) {
+			sum += glm::vec3(image.pixels[i], image.pixels[i + 1], image.pixels[i + 2]);
+			++count;
+		}
+		return count > 0 ? sum / (static_cast<float>(count) * 255.0f) : glm::vec3(0.42f, 0.25f, 0.12f);
+	}
+
+	struct DaubTextureChoice {
+		int index;
+		int rotation;
+	};
+
+	static DaubTextureChoice ChooseDaubTexture(int previous = -1) {
+		constexpr int count = 3;
+		const float roll = fe::Random::NextFloat();
+		int index = roll < 1.0f / count ? 0 : roll < 2.0f / count ? 1 : 2;
+		// Avoid an immediate repeat while retaining a probabilistic choice.
+		if (index == previous) {
+			const int offset = fe::Random::NextInt(1, count - 1);
+			index = (previous + offset) % count;
+		}
+		return {index, fe::Random::NextInt(1, 3)};
+	}
+
+	static void RotateTextureUVs(fe::Mesh<>& mesh, int rotation, float scaleU, float scaleV) {
+		for (auto& vertex : mesh.vertices) {
+			const float u = vertex.uv.x, v = vertex.uv.y;
+			float rotatedU = u, rotatedV = v;
+			switch (rotation % 4) {
+				case 1: rotatedU = v; rotatedV = 1.0f - u; break;
+				case 2: rotatedU = 1.0f - u; rotatedV = 1.0f - v; break;
+				case 3: rotatedU = 1.0f - v; rotatedV = u; break;
+				default: break;
+			}
+			vertex.uv = {rotatedU * scaleU, rotatedV * scaleV};
+		}
 	}
 
 	fe::Mesh<> MakeTargetRegionMesh(float innerRadius, float outerRadius, bool includeSideWalls) const {
@@ -726,6 +769,10 @@ public:
 		const float coreMinZ = rangeCenter_.z - 4.0f * targetLaneSpacing_, coreMaxZ = playerSpawn.z + 2.0f;
 		const float floorMinX = coreMinX - sideExtension, floorMaxX = coreMaxX + sideExtension;
 		const float floorMinZ = coreMinZ - rearExtension, floorMaxZ = coreMaxZ + backwardExtension;
+		floorMinX_ = floorMinX;
+		floorMaxX_ = floorMaxX;
+		floorMinZ_ = floorMinZ;
+		floorMaxZ_ = floorMaxZ;
 		const float rearTransitionMinZ = coreMinZ - textureSize;
 		const float cobbleMinX = playerSpawn.x - 2.5f * textureSize, cobbleMaxX = cobbleMinX + 5.0f * textureSize;
 		const float cobbleMinZ = playerSpawn.z - 1.5f * textureSize, cobbleMaxZ = cobbleMinZ + 5.0f * textureSize;
@@ -764,6 +811,242 @@ public:
 			false, true, false, true, true);
 		AddFloorSection("FloorSideGrassRight", coreMaxX, floorMaxX, floorMinZ, floorMaxZ, "resources/textures/grass.png", &grassTop, "resources/textures/grass_side.png",
 			false, false, true, true, true);
+
+		if (auto* physics = GetPhysicsFactory()) {
+			constexpr float floorThickness = 0.20f;
+			const glm::vec3 floorSize(floorMaxX_ - floorMinX_, floorThickness, floorMaxZ_ - floorMinZ_);
+			const glm::vec3 floorPosition((floorMinX_ + floorMaxX_) * 0.5f,
+				rangeGroundY_ - floorThickness * 0.5f, (floorMinZ_ + floorMaxZ_) * 0.5f);
+			if (auto body = physics->CreateObject(floorSize, false)) {
+				body->SetPosition(floorPosition);
+				auto floorCollider = std::make_shared<fe::Object>();
+				floorCollider->name = "FloorCollision";
+				floorCollider->isStatic = true;
+				floorCollider->SetPosition(floorPosition);
+				floorCollider->SetScale(floorSize);
+				floorCollider->SetPhysicsObject(std::move(body));
+				scene->AddObject(floorCollider);
+			}
+		}
+	}
+
+	static void AppendQuad(std::vector<fe::Vertex>& vertices, std::vector<unsigned int>& indices,
+		const std::array<glm::vec3, 4>& points, const std::array<glm::vec2, 4>& uv) {
+		const glm::vec3 normal = glm::normalize(glm::cross(points[1] - points[0], points[2] - points[0]));
+		const unsigned int base = static_cast<unsigned int>(vertices.size());
+		for (size_t i = 0; i < 4; ++i) {
+			vertices.emplace_back(points[i].x, points[i].y, points[i].z,
+				normal.x, normal.y, normal.z, uv[i].x, uv[i].y);
+		}
+		PushQuad(indices, base, base + 1, base + 2, base + 3);
+	}
+
+	void CreateOuterWall() {
+		if (!scene) return;
+		constexpr float wallHeight = 4.0f * 0.8f, wallThickness = 0.20f;
+		constexpr float roofThickness = 0.08f, roofRun = 2.0f;
+		const float roofRise = roofRun * std::tan(glm::radians(20.0f));
+		constexpr int wallTextureCount = 3;
+		const char* wallTextures[wallTextureCount] = {
+			"resources/textures/wattle_daub_1.png", "resources/textures/wattle_daub_2.png",
+			"resources/textures/wattle_daub_3.png"
+		};
+		int previousDaubTexture = -1;
+		const float centerX = (floorMinX_ + floorMaxX_) * 0.5f;
+		const float centerZ = (floorMinZ_ + floorMaxZ_) * 0.5f;
+		const float width = floorMaxX_ - floorMinX_, depth = floorMaxZ_ - floorMinZ_;
+		const float wallY = rangeGroundY_ + wallHeight * 0.5f;
+
+		auto addWall = [&](const char* name, const glm::vec3& size, const glm::vec3& position) {
+			auto wall = std::make_shared<fe::Object>();
+			wall->name = name;
+			wall->isStatic = true;
+			wall->SetPosition(position);
+			wall->SetScale(size);
+			wall->boundingCenterOffset = glm::vec3(0.0f);
+			wall->boundingRadius = glm::length(size * 0.5f);
+
+			const fe::PlaneDirection directions[6] = {
+				fe::PlaneDirection::Front, fe::PlaneDirection::Back,
+				fe::PlaneDirection::Left, fe::PlaneDirection::Right,
+				fe::PlaneDirection::Top, fe::PlaneDirection::Bottom
+			};
+			const int axisU[6] = {0, 0, 2, 2, 0, 0};
+			const int axisV[6] = {1, 1, 1, 1, 2, 2};
+			constexpr float tileWorldSize = 1.0f;
+			struct TileBatch {
+				std::vector<fe::Vertex> vertices;
+				std::vector<unsigned int> indices;
+			};
+			std::array<TileBatch, wallTextureCount * 3> batches{};
+
+			for (int face = 0; face < 6; ++face) {
+				const int uAxis = axisU[face], vAxis = axisV[face];
+				const float faceWidth = size[uAxis], faceHeight = size[vAxis];
+				const int columns = std::max(1, static_cast<int>(std::ceil(faceWidth / tileWorldSize)));
+				const int rows = std::max(1, static_cast<int>(std::ceil(faceHeight / tileWorldSize)));
+				for (int row = 0; row < rows; ++row) {
+					for (int column = 0; column < columns; ++column) {
+						const float u0 = column * tileWorldSize / faceWidth;
+						const float u1 = std::min((column + 1) * tileWorldSize / faceWidth, 1.0f);
+						const float v0 = row * tileWorldSize / faceHeight;
+						const float v1 = std::min((row + 1) * tileWorldSize / faceHeight, 1.0f);
+						auto tileMesh = fe::Primitives::GenerateCube({directions[face]}, fe::Primitives::defaultUVs);
+						for (auto& vertex : tileMesh.vertices) {
+							const float normalizedU = vertex.position[uAxis] + 0.5f;
+							const float normalizedV = vertex.position[vAxis] + 0.5f;
+							vertex.position[uAxis] = u0 + normalizedU * (u1 - u0) - 0.5f;
+							vertex.position[vAxis] = v0 + normalizedV * (v1 - v0) - 0.5f;
+						}
+
+						// Select a texture and orientation independently for every tile.
+						const auto choice = ChooseDaubTexture(previousDaubTexture);
+						previousDaubTexture = choice.index;
+						const float tileWidth = (u1 - u0) * faceWidth;
+						const float tileHeight = (v1 - v0) * faceHeight;
+						const float baseU = tileWidth / tileWorldSize, baseV = tileHeight / tileWorldSize;
+						const float scaleU = choice.rotation % 2 ? baseV : baseU;
+						const float scaleV = choice.rotation % 2 ? baseU : baseV;
+						RotateTextureUVs(tileMesh, choice.rotation, scaleU, scaleV);
+
+						// Batch identical texture/orientation choices to limit draw calls.
+						auto& batch = batches[choice.index * 3 + (choice.rotation - 1)];
+						const unsigned int offset = static_cast<unsigned int>(batch.vertices.size());
+						batch.vertices.insert(batch.vertices.end(), tileMesh.vertices.begin(), tileMesh.vertices.end());
+						for (unsigned int index : tileMesh.indices) batch.indices.push_back(index + offset);
+					}
+				}
+			}
+
+			for (int texture = 0; texture < wallTextureCount; ++texture) {
+				for (int rotation = 1; rotation <= 3; ++rotation) {
+					auto& batch = batches[texture * 3 + (rotation - 1)];
+					if (batch.vertices.empty()) continue;
+					fe::Mesh<> mesh(std::move(batch.vertices), std::move(batch.indices));
+					mesh.loadTexture(wallTextures[texture], fe::TextureScaling::Nearest);
+					wall->PushMesh(std::move(mesh));
+				}
+			}
+			if (auto* physics = GetPhysicsFactory()) {
+				auto body = physics->CreateObject(size, false);
+				if (body) {
+					body->SetPosition(position);
+					wall->SetPhysicsObject(std::move(body));
+				}
+			}
+			scene->AddObject(wall);
+		};
+
+		// The front and back walls close the corners; the side walls fit between them.
+		addWall("OuterWallFront", {width + wallThickness, wallHeight, wallThickness}, {centerX, wallY, floorMaxZ_});
+		addWall("OuterWallBack", {width + wallThickness, wallHeight, wallThickness}, {centerX, wallY, floorMinZ_});
+		addWall("OuterWallLeft", {wallThickness, wallHeight, depth - wallThickness}, {floorMinX_, wallY, centerZ});
+		addWall("OuterWallRight", {wallThickness, wallHeight, depth - wallThickness}, {floorMaxX_, wallY, centerZ});
+
+		// A continuous ring slopes down towards the floor interior at 20 degrees.
+		// It is raised by half its sloping length (the triangle's long side) and
+		// shifted outward by half the slope run.
+		const float roofOutwardOffset = roofRun * 0.5f;
+		const float outerHalfX = (width + wallThickness) * 0.5f + roofOutwardOffset;
+		const float outerHalfZ = (depth + wallThickness) * 0.5f + roofOutwardOffset;
+		const float innerHalfX = outerHalfX - roofRun, innerHalfZ = outerHalfZ - roofRun;
+		const float slopeLength = std::sqrt(roofRun * roofRun + roofRise * roofRise);
+		const float roofLift = slopeLength * 0.2f;
+		const float roofCenterY = wallHeight + roofLift;
+		const float outerTopY = roofCenterY + roofThickness * 0.5f;
+		const float outerBottomY = roofCenterY - roofThickness * 0.5f;
+		std::array<glm::vec3, 4> outerTop{{
+			{-outerHalfX, outerTopY, -outerHalfZ}, {-outerHalfX, outerTopY, outerHalfZ},
+			{outerHalfX, outerTopY, outerHalfZ}, {outerHalfX, outerTopY, -outerHalfZ}
+		}};
+		std::array<glm::vec3, 4> innerTop{{
+			{-innerHalfX, outerTopY - roofRise, -innerHalfZ}, {-innerHalfX, outerTopY - roofRise, innerHalfZ},
+			{innerHalfX, outerTopY - roofRise, innerHalfZ}, {innerHalfX, outerTopY - roofRise, -innerHalfZ}
+		}};
+		auto outerBottom = outerTop, innerBottom = innerTop;
+		for (size_t i = 0; i < 4; ++i) {
+			outerBottom[i].y = outerBottomY;
+			innerBottom[i].y = outerBottomY - roofRise;
+		}
+
+		std::vector<fe::Vertex> wideVertices, edgeVertices;
+		std::vector<unsigned int> wideIndices, edgeIndices;
+		const std::array<glm::vec2, 4> edgeUV{{{0.0f, 0.0f}, {0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}}};
+		for (size_t i = 0; i < 4; ++i) {
+			const size_t next = (i + 1) % 4;
+			const float edgeLength = glm::length(glm::vec2(
+				outerTop[next].x - outerTop[i].x, outerTop[next].z - outerTop[i].z));
+			AppendQuad(wideVertices, wideIndices,
+				std::array<glm::vec3, 4>{outerTop[i], outerTop[next], innerTop[next], innerTop[i]},
+				std::array<glm::vec2, 4>{{{0.0f, 0.0f}, {edgeLength, 0.0f}, {edgeLength, slopeLength}, {0.0f, slopeLength}}});
+			AppendQuad(wideVertices, wideIndices,
+				std::array<glm::vec3, 4>{outerBottom[i], innerBottom[i], innerBottom[next], outerBottom[next]},
+				std::array<glm::vec2, 4>{{{0.0f, 0.0f}, {0.0f, slopeLength}, {edgeLength, slopeLength}, {edgeLength, 0.0f}}});
+			AppendQuad(edgeVertices, edgeIndices,
+				std::array<glm::vec3, 4>{outerTop[i], outerBottom[i], outerBottom[next], outerTop[next]}, edgeUV);
+			AppendQuad(edgeVertices, edgeIndices,
+				std::array<glm::vec3, 4>{innerTop[i], innerTop[next], innerBottom[next], innerBottom[i]}, edgeUV);
+		}
+
+		const fe::ImageData shingleImage = fe::ImageLoader::Load("resources/textures/wooden_shingles.png", 4);
+		fe::Mesh<> wideMesh(std::move(wideVertices), std::move(wideIndices));
+		if (shingleImage.pixels.empty()) wideMesh.loadTexture("resources/textures/wooden_shingles.png", fe::TextureScaling::Nearest);
+		else wideMesh.loadTexture(shingleImage, fe::TextureScaling::Nearest);
+		fe::Mesh<> edgeMesh(std::move(edgeVertices), std::move(edgeIndices));
+		edgeMesh.loadTexture(MakeSolidColorImage(AverageImageColor(shingleImage)), fe::TextureScaling::Nearest);
+
+		auto roof = std::make_shared<fe::Object>();
+		roof->name = "OuterRoof";
+		roof->isStatic = true;
+		roof->SetPosition({centerX, rangeGroundY_, centerZ});
+		roof->boundingCenterOffset = {0.0f, roofCenterY, 0.0f};
+		roof->boundingRadius = glm::length(glm::vec3(outerHalfX, wallHeight * 0.5f, outerHalfZ));
+		roof->PushMesh(std::move(wideMesh));
+		roof->PushMesh(std::move(edgeMesh));
+		scene->AddObject(roof);
+	}
+
+	static fe::ImageData MakeSkyTexture() {
+		fe::ImageData image;
+		image.width = 64;
+		image.height = 64;
+		image.channels = 4;
+		image.pixels.resize(static_cast<size_t>(image.width) * image.height * image.channels);
+		auto toByte = [](float value) {
+			return static_cast<unsigned char>(std::lround(glm::clamp(value, 0.0f, 1.0f) * 255.0f));
+		};
+		for (int y = 0; y < image.height; ++y) {
+			const float t = static_cast<float>(y) / static_cast<float>(image.height - 1);
+			const glm::vec3 color = glm::mix(glm::vec3(0.20f, 0.45f, 0.85f), glm::vec3(0.55f, 0.78f, 1.0f), t);
+			for (int x = 0; x < image.width; ++x) {
+				const size_t i = (static_cast<size_t>(y) * image.width + x) * image.channels;
+				image.pixels[i] = toByte(color.r);
+				image.pixels[i + 1] = toByte(color.g);
+				image.pixels[i + 2] = toByte(color.b);
+				image.pixels[i + 3] = 255;
+			}
+		}
+		return image;
+	}
+
+	void CreateSky() {
+		if (!scene || sky_) return;
+		const float centerX = (floorMinX_ + floorMaxX_) * 0.5f;
+		const float centerZ = (floorMinZ_ + floorMaxZ_) * 0.5f;
+		const float width = floorMaxX_ - floorMinX_, depth = floorMaxZ_ - floorMinZ_;
+		constexpr float skyMargin = 800.0f;
+		constexpr float skyHeight = 48.0f;
+		const float skyWidth = width + skyMargin * 2.0f, skyDepth = depth + skyMargin * 2.0f;
+		const float skyCenterY = rangeGroundY_ + skyHeight * 0.5f;
+		auto skyMesh = fe::Primitives::GenerateCube(
+			{fe::PlaneDirection::Top, fe::PlaneDirection::Front, fe::PlaneDirection::Back,
+				fe::PlaneDirection::Left, fe::PlaneDirection::Right}, fe::Primitives::defaultUVs);
+		skyMesh.loadTexture(MakeSkyTexture(), fe::TextureScaling::Linear);
+		sky_ = AddMeshObject("Sky", std::move(skyMesh), glm::vec3(1.0f), {centerX, skyCenterY, centerZ});
+		sky_->SetScale({skyWidth, skyHeight, skyDepth});
+		sky_->reverseWinding = true;
+		sky_->boundingCenterOffset = glm::vec3(0.0f);
+		sky_->boundingRadius = glm::length(glm::vec3(skyWidth * 0.5f, skyHeight * 0.5f, skyDepth * 0.5f));
 	}
 
 	void CreateShootingRange() {
@@ -785,6 +1068,7 @@ public:
 				{leftX - rangeBoxHalfWidth_, lane.railY, lane.z}, {rightX + rangeBoxHalfWidth_, lane.railY, lane.z}, 0.065f);
 		}
 		CreateFloor();
+		CreateOuterWall();
 	}
 
 	static fe::xr::OpenXR::Hand XRHand(size_t index) { return index == 0 ? fe::xr::OpenXR::Hand::Left : fe::xr::OpenXR::Hand::Right; }
@@ -1543,8 +1827,15 @@ public:
 		player = std::make_shared<fe::Character>();
 		scene->AddObject(player);
 		player->state.position = playerSpawn;
-		player->gravityEnabled = false;
+		player->gravityEnabled = true;
 		player->moveSpeed = walkSpeed;
+		if (auto* physics = GetPhysicsFactory()) {
+			if (auto body = physics->CreateCharacter(playerHeight, 0.30f, player->state.position, false)) {
+				player->SetPhysicsCharacter(std::move(body));
+				player->physicsCharacter->SetPosition(player->state.position);
+				player->physicsCharacter->SetJumpSpeed(player->jumpSpeed);
+			}
+		}
 		ApplyVREyeHeight();
 		SyncCameraToPlayer();
 	}
@@ -1983,7 +2274,7 @@ void main()
 
 	std::unique_ptr<HandModel> handModels_[2];
 	float handScale_ = 0.1f;
-	glm::vec3 handPosition_{0.0f, 32.0f, 8.4f};
+	glm::vec3 handPosition_{0.0f, 30.0f, 8.4f};
 	bool desertTestKeyWasDown_ = false;
 
 	const glm::vec3 playerSpawn{0.0f, 33.0f, 10.0f};
@@ -2032,6 +2323,7 @@ void main()
 	bool rangeCreated_ = false;
 	float rangeGroundY_ = 0.0f;
 	glm::vec3 rangeCenter_{0.0f};
+	float floorMinX_ = 0.0f, floorMaxX_ = 0.0f, floorMinZ_ = 0.0f, floorMaxZ_ = 0.0f;
 	static constexpr float rangeBoxCenterOffset_ = 7.5f * 0.70f, rangeBoxHalfWidth_ = 0.70f, targetLaneSpacing_ = 0.9f * 2.50f;
 	std::array<RangeLane, 5> rangeLanes_{};
 	std::vector<RangeCarriage> rangeCarriages_;
@@ -2040,6 +2332,8 @@ void main()
 	std::vector<ArrowShot> arrows_;
 	std::vector<TargetState> targets_;
 	float targetSpawnTimer_ = 0.5f;
+
+	std::shared_ptr<fe::Object> sky_;
 
 	static constexpr size_t maxShockwaves_ = 8;
 	std::array<Shockwave, maxShockwaves_> shockwaves_{};
