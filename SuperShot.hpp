@@ -154,6 +154,7 @@ public:
 		if (tunnelEnabled_) CreateTunnel();
 		CreateBow();
 		CreateGunInspection();
+		CreateSky();
 	}
 
 	glm::vec3 TunnelCenter() const { return player ? player->state.position + glm::vec3(0.0f, 1.0f, 0.0f) : camera->GetPos(); }
@@ -783,6 +784,23 @@ public:
 			false, true, false, true, true);
 		AddFloorSection("FloorSideGrassRight", coreMaxX, floorMaxX, floorMinZ, floorMaxZ, "resources/textures/grass.png", &grassTop, "resources/textures/grass_side.png",
 			false, false, true, true, true);
+
+		if (auto* physics = GetPhysicsFactory()) {
+			constexpr float floorThickness = 0.20f;
+			const glm::vec3 floorSize(floorMaxX_ - floorMinX_, floorThickness, floorMaxZ_ - floorMinZ_);
+			const glm::vec3 floorPosition((floorMinX_ + floorMaxX_) * 0.5f,
+				rangeGroundY_ - floorThickness * 0.5f, (floorMinZ_ + floorMaxZ_) * 0.5f);
+			if (auto body = physics->CreateObject(floorSize, false)) {
+				body->SetPosition(floorPosition);
+				auto floorCollider = std::make_shared<fe::Object>();
+				floorCollider->name = "FloorCollision";
+				floorCollider->isStatic = true;
+				floorCollider->SetPosition(floorPosition);
+				floorCollider->SetScale(floorSize);
+				floorCollider->SetPhysicsObject(std::move(body));
+				scene->AddObject(floorCollider);
+			}
+		}
 	}
 
 	static void AppendQuad(std::vector<fe::Vertex>& vertices, std::vector<unsigned int>& indices,
@@ -882,6 +900,13 @@ public:
 					wall->PushMesh(std::move(mesh));
 				}
 			}
+			if (auto* physics = GetPhysicsFactory()) {
+				auto body = physics->CreateObject(size, false);
+				if (body) {
+					body->SetPosition(position);
+					wall->SetPhysicsObject(std::move(body));
+				}
+			}
 			scene->AddObject(wall);
 		};
 
@@ -952,6 +977,49 @@ public:
 		roof->PushMesh(std::move(wideMesh));
 		roof->PushMesh(std::move(edgeMesh));
 		scene->AddObject(roof);
+	}
+
+	static fe::ImageData MakeSkyTexture() {
+		fe::ImageData image;
+		image.width = 64;
+		image.height = 64;
+		image.channels = 4;
+		image.pixels.resize(static_cast<size_t>(image.width) * image.height * image.channels);
+		auto toByte = [](float value) {
+			return static_cast<unsigned char>(std::lround(glm::clamp(value, 0.0f, 1.0f) * 255.0f));
+		};
+		for (int y = 0; y < image.height; ++y) {
+			const float t = static_cast<float>(y) / static_cast<float>(image.height - 1);
+			const glm::vec3 color = glm::mix(glm::vec3(0.20f, 0.45f, 0.85f), glm::vec3(0.55f, 0.78f, 1.0f), t);
+			for (int x = 0; x < image.width; ++x) {
+				const size_t i = (static_cast<size_t>(y) * image.width + x) * image.channels;
+				image.pixels[i] = toByte(color.r);
+				image.pixels[i + 1] = toByte(color.g);
+				image.pixels[i + 2] = toByte(color.b);
+				image.pixels[i + 3] = 255;
+			}
+		}
+		return image;
+	}
+
+	void CreateSky() {
+		if (!scene || sky_) return;
+		const float centerX = (floorMinX_ + floorMaxX_) * 0.5f;
+		const float centerZ = (floorMinZ_ + floorMaxZ_) * 0.5f;
+		const float width = floorMaxX_ - floorMinX_, depth = floorMaxZ_ - floorMinZ_;
+		constexpr float skyMargin = 800.0f;
+		constexpr float skyHeight = 48.0f;
+		const float skyWidth = width + skyMargin * 2.0f, skyDepth = depth + skyMargin * 2.0f;
+		const float skyCenterY = rangeGroundY_ + skyHeight * 0.5f;
+		auto skyMesh = fe::Primitives::GenerateCube(
+			{fe::PlaneDirection::Top, fe::PlaneDirection::Front, fe::PlaneDirection::Back,
+				fe::PlaneDirection::Left, fe::PlaneDirection::Right}, fe::Primitives::defaultUVs);
+		skyMesh.loadTexture(MakeSkyTexture(), fe::TextureScaling::Linear);
+		sky_ = AddMeshObject("Sky", std::move(skyMesh), glm::vec3(1.0f), {centerX, skyCenterY, centerZ});
+		sky_->SetScale({skyWidth, skyHeight, skyDepth});
+		sky_->reverseWinding = true;
+		sky_->boundingCenterOffset = glm::vec3(0.0f);
+		sky_->boundingRadius = glm::length(glm::vec3(skyWidth * 0.5f, skyHeight * 0.5f, skyDepth * 0.5f));
 	}
 
 	void CreateShootingRange() {
@@ -1731,8 +1799,15 @@ public:
 		player = std::make_shared<fe::Character>();
 		scene->AddObject(player);
 		player->state.position = playerSpawn;
-		player->gravityEnabled = false;
+		player->gravityEnabled = true;
 		player->moveSpeed = walkSpeed;
+		if (auto* physics = GetPhysicsFactory()) {
+			if (auto body = physics->CreateCharacter(playerHeight, 0.30f, player->state.position, false)) {
+				player->SetPhysicsCharacter(std::move(body));
+				player->physicsCharacter->SetPosition(player->state.position);
+				player->physicsCharacter->SetJumpSpeed(player->jumpSpeed);
+			}
+		}
 		ApplyVREyeHeight();
 		SyncCameraToPlayer();
 	}
@@ -1979,7 +2054,7 @@ private:
 
 	std::unique_ptr<HandModel> handModels_[2];
 	float handScale_ = 0.1f;
-	glm::vec3 handPosition_{0.0f, 32.0f, 8.4f};
+	glm::vec3 handPosition_{0.0f, 30.0f, 8.4f};
 	bool desertTestKeyWasDown_ = false;
 
 	const glm::vec3 playerSpawn{0.0f, 33.0f, 10.0f};
@@ -2037,4 +2112,6 @@ private:
 	std::vector<ArrowShot> arrows_;
 	std::vector<TargetState> targets_;
 	float targetSpawnTimer_ = 0.5f;
+
+	std::shared_ptr<fe::Object> sky_;
 };
