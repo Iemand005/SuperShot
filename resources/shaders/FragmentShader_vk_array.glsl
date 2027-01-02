@@ -23,6 +23,13 @@ void main()
 {
     vec4 texColor = texture(ourTexture, TexCoord);
 
+    // LocalClouds uses negative ObjectColor alpha as an unlit-material flag.
+    if (ObjectColor.a < 0.0)
+    {
+        FragColor = vec4(vec3(1.0), texColor.a * abs(ObjectColor.a));
+        return;
+    }
+
     vec3 normal = normalize(Normal);
 
     float NdotL = max(dot(normal, sunDir), 0.0);

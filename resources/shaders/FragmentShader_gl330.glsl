@@ -28,6 +28,15 @@ void main()
     vec4 texel = useTextureArray
         ? texture(ourTextureArray, TexCoord)
         : texture(ourTexture, TexCoord.xy);
+
+    // LocalClouds uses negative objectAlpha as an unlit-material flag.
+    // Its magnitude remains the opacity used for blending and fading.
+    if (objectAlpha < 0.0)
+    {
+        FragColor = vec4(vec3(1.0), texel.a * abs(objectAlpha));
+        return;
+    }
+
     vec3 albedo = texel.rgb * objectColor;
     vec3 normal = normalize(Normal);
     vec3 sunDirection = normalize(vec3(0.5, 0.8, 0.3));

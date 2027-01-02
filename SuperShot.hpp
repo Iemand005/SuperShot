@@ -29,6 +29,7 @@
 
 #include "ChunkManager.hpp"
 #include "HandModel.hpp"
+#include "LocalClouds.hpp"
 #ifdef FE_HAS_VULKAN
 #include "ChunkMesher.hpp"
 #include "ChunkBatcher.hpp"
@@ -47,6 +48,7 @@
 #endif
 
 class SuperFlight : public fe::EditableGame {
+	static constexpr float skyMargin_ = 800.0f;
 	enum class TargetZone { OuterRing, MiddleRing, InnerCircle };
 	struct TargetZoneInfo { TargetZone zone; float innerRadius, outerRadius; size_t meshIndex; };
 	struct FadeState { float fadeRemaining = 0.0f, alpha = 1.0f; bool fading = false; };
@@ -173,6 +175,7 @@ public:
 		RespawnIfFell();
 		ApplyVREyeHeight();
 		UpdateTunnel(dt);
+		localClouds_.Update(dt);
 	}
 
 	void SetupWorld() {
@@ -184,6 +187,7 @@ public:
 		CreateBow();
 		CreateGunInspection();
 		CreateSky();
+		CreateLocalClouds();
 	}
 
 	glm::vec3 TunnelCenter() const { return player ? player->state.position + glm::vec3(0.0f, 1.0f, 0.0f) : camera->GetPos(); }
@@ -1059,8 +1063,8 @@ public:
 		const float centerX = (floorMinX_ + floorMaxX_) * 0.5f;
 		const float centerZ = (floorMinZ_ + floorMaxZ_) * 0.5f;
 		const float width = floorMaxX_ - floorMinX_, depth = floorMaxZ_ - floorMinZ_;
-		constexpr float skyMargin = 800.0f;
-		constexpr float skyHeight = 48.0f;
+		constexpr float skyMargin = skyMargin_;
+		constexpr float skyHeight = 64.0f;
 		const float skyWidth = width + skyMargin * 2.0f, skyDepth = depth + skyMargin * 2.0f;
 		const float skyCenterY = rangeGroundY_ + skyHeight * 0.5f;
 		auto skyMesh = fe::Primitives::GenerateCube(
@@ -1072,6 +1076,16 @@ public:
 		sky_->reverseWinding = true;
 		sky_->boundingCenterOffset = glm::vec3(0.0f);
 		sky_->boundingRadius = glm::length(glm::vec3(skyWidth * 0.5f, skyHeight * 0.5f, skyDepth * 0.5f));
+	}
+
+	void CreateLocalClouds() {
+		if (!scene) return;
+		// Match the sky's bounds exactly: the clouds occupy the same limited
+		// area and fade inside the outer 800-unit margin.
+		localClouds_.Create(*scene,
+			{floorMinX_ - skyMargin_ + 200.0f, floorMinZ_ - skyMargin_ + 200.0f},
+			{floorMaxX_ + skyMargin_ - 200.0f, floorMaxZ_ + skyMargin_ - 200.0f},
+			rangeGroundY_ + 52.0f, LocalClouds::Settings{});
 	}
 
 	void CreateShootingRange() {
@@ -2375,6 +2389,7 @@ void main()
 	float targetSpawnTimer_ = 0.5f;
 
 	std::shared_ptr<fe::Object> sky_;
+	LocalClouds localClouds_;
 
 	static constexpr size_t maxShockwaves_ = 8;
 	std::array<Shockwave, maxShockwaves_> shockwaves_{};
