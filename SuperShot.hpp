@@ -369,16 +369,39 @@ public:
 		return fe::Mesh<>(std::move(vertices), std::move(indices));
 	}
 
-	fe::Mesh<> MakeArrowMesh() const {
-		std::vector<fe::Vertex> vertices;
-		std::vector<unsigned int> indices;
+	std::shared_ptr<fe::Object> MakeArrowObject(const char* name, const glm::vec3& position) {
 		const float tailZ = -arrowLength_ * 0.50f, headLength = std::min(0.10f, arrowLength_ * 0.2f), shaftLength = arrowLength_ - headLength;
-		AppendBox(vertices, indices, {0.0f, 0.0f, tailZ + shaftLength * 0.5f}, {arrowRadius_ * 2.0f, arrowRadius_ * 2.0f, shaftLength});
-		AppendTransformedMesh(vertices, indices, MakeConeMesh(arrowRadius_ * 1.5f, headLength), {0.0f, 0.0f, tailZ + shaftLength}, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+		std::vector<fe::Vertex> shaftVertices, tipVertices, fletchingVertices;
+		std::vector<unsigned int> shaftIndices, tipIndices, fletchingIndices;
+
+		AppendBox(shaftVertices, shaftIndices, {0.0f, 0.0f, tailZ + shaftLength * 0.5f}, {arrowRadius_ * 2.0f, arrowRadius_ * 2.0f, shaftLength});
+		AppendTransformedMesh(tipVertices, tipIndices, MakeConeMesh(arrowRadius_ * 1.5f, headLength), {0.0f, 0.0f, tailZ + shaftLength}, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+
 		const float finLength = arrowLength_ * 0.12f, finZ = tailZ + finLength * 0.8f;
-		AppendBox(vertices, indices, {0.0f, 0.0f, finZ}, {0.003f, arrowRadius_ * 4.2f, finLength});
-		AppendBox(vertices, indices, {0.0f, 0.0f, finZ}, {0.003f, arrowRadius_ * 4.2f, finLength}, glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
-		return fe::Mesh<>(std::move(vertices), std::move(indices));
+		AppendBox(fletchingVertices, fletchingIndices, {0.0f, 0.0f, finZ}, {0.003f, arrowRadius_ * 4.2f, finLength});
+		AppendBox(fletchingVertices, fletchingIndices, {0.0f, 0.0f, finZ}, {0.003f, arrowRadius_ * 4.2f, finLength}, glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
+
+		auto object = std::make_shared<fe::Object>(fe::Mesh<>(std::move(shaftVertices), std::move(shaftIndices)));
+		object->name = name;
+		object->isStatic = true;
+		TintFirstMesh(*object, {0.90f, 0.88f, 0.72f});
+
+		// The renderer takes RGB from each Object, so use child objects for independent part colors.
+		auto tip = std::make_unique<fe::Object>(fe::Mesh<>(std::move(tipVertices), std::move(tipIndices)));
+		tip->name = "ArrowTip";
+		tip->isStatic = true;
+		TintFirstMesh(*tip, {0.15f, 0.15f, 0.15f});
+		object->AddChild(std::move(tip));
+
+		auto fletchings = std::make_unique<fe::Object>(fe::Mesh<>(std::move(fletchingVertices), std::move(fletchingIndices)));
+		fletchings->name = "ArrowFletchings";
+		fletchings->isStatic = true;
+		TintFirstMesh(*fletchings, {1.0f, 1.0f, 1.0f});
+		object->AddChild(std::move(fletchings));
+
+		object->SetPosition(position);
+		scene->AddObject(object);
+		return object;
 	}
 
 	static fe::ImageData MakeSolidColorImage(const glm::vec3& color) {
@@ -502,10 +525,10 @@ public:
 		bowRod_->isStatic = true;
 		bowRod_->visible = false;
 		scene->AddObject(bowRod_);
-		bowGrip_ = AddChildCube(*bowRod_, "BowGrip", {0.45f, 0.28f, 0.14f});
+		bowGrip_ = AddChildCube(*bowRod_, "BowGrip", {0.45f, 0.05f, 0.12f});
 		for (auto& part : bowLimbParts_) part = AddChildCube(*bowRod_, "BowLimb", {0.45f, 0.28f, 0.14f});
 		for (auto& part : bowStringParts_) part = AddChildCube(*bowRod_, "BowString", {0.82f, 0.78f, 0.62f});
-		bowArrow_ = AddMeshObject("BowArrow", MakeArrowMesh(), {0.90f, 0.88f, 0.72f}, playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
+		bowArrow_ = MakeArrowObject("BowArrow", playerSpawn + glm::vec3(-0.25f, 1.2f, -0.3f));
 		bowArrow_->visible = false;
 	}
 
@@ -1597,7 +1620,7 @@ public:
 		if (pullRatio <= 0.01f || glm::length(dir) < 1e-6f) return;
 		audio_.play("bow_release", fe::Random::NextFloat(0.9f, 1.1f));
 		const glm::vec3 aimDir = glm::normalize(dir);
-		auto arrow = AddMeshObject("Arrow", MakeArrowMesh(), {0.90f, 0.88f, 0.72f}, spawnPos);
+		auto arrow = MakeArrowObject("Arrow", spawnPos);
 		arrow->isStatic = false;
 		arrow->SetScale(glm::vec3(1.0f));
 		arrow->SetOrientation(RotationFromTo(glm::vec3(0.0f, 0.0f, 1.0f), aimDir));
