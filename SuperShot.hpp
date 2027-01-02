@@ -124,6 +124,8 @@ public:
 	}
 
 	void triggerShockwave(const glm::vec3& worldPos) {
+		(void)worldPos;
+		return; // shockwave disabled
 		const double now = fpsCounter.getTime();
 		if (shockwaveCount_ == maxShockwaves_) {
 			for (size_t i = 0; i + 1 < maxShockwaves_; ++i) shockwaves_[i] = shockwaves_[i + 1];
@@ -1881,6 +1883,7 @@ public:
 
 	// NEW: redirect the 3D scene into an offscreen color+depth target before clear()/RenderScene().
 	void OnBeforeScene() override {
+		return; // shockwave disabled
 		if (useVulkan || !renderDevice) return;
 		auto* window = getWindow<fe::SDLWindow>();
 		if (!window) return;
@@ -1899,6 +1902,7 @@ public:
 
 	// NEW: draw the fullscreen shockwave triangle after the scene and before drawUI().
 	void OnAfterScene() override {
+		return; // shockwave disabled
 		RestoreShockwaveFramebuffer();
 		if (useVulkan || !renderDevice || !camera || !shockwaveFramebuffer_ || !shockwaveShader_ || !shockwaveShader_->IsLinked()) return;
 		auto* window = getWindow<fe::SDLWindow>();
@@ -2158,6 +2162,7 @@ public:
 private:
 	// NEW: inline post-process shader matching the engine's GL330 / GLES300 conventions.
 	void InitShockwavePostProcess() {
+		return; // shockwave disabled
 		if (shockwaveShader_) return;
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
 		const std::string header = "#version 300 es\nprecision highp float;\nprecision highp sampler2D;\n";
@@ -2226,6 +2231,8 @@ void main()
 	}
 
 	void EnsureShockwaveTarget(int width, int height) {
+		(void)width; (void)height;
+		return; // shockwave disabled
 		if (useVulkan || !renderDevice || width <= 0 || height <= 0) return;
 		if (!shockwaveShader_) InitShockwavePostProcess();
 		if (!shockwaveShader_) return;
@@ -2246,6 +2253,7 @@ void main()
 	}
 
 	void ResizeShockwaveTarget() {
+		return; // shockwave disabled
 		if (useVulkan || !renderDevice) return;
 		auto* window = getWindow<fe::SDLWindow>();
 		if (!window) return;
