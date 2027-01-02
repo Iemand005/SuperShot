@@ -372,12 +372,12 @@ public:
 	fe::Mesh<> MakeArrowMesh() const {
 		std::vector<fe::Vertex> vertices;
 		std::vector<unsigned int> indices;
-		const float tailZ = -arrowLength_ * 0.5f, headLength = std::min(0.10f, arrowLength_ * 0.30f), shaftLength = arrowLength_ - headLength;
+		const float tailZ = -arrowLength_ * 0.50f, headLength = std::min(0.10f, arrowLength_ * 0.2f), shaftLength = arrowLength_ - headLength;
 		AppendBox(vertices, indices, {0.0f, 0.0f, tailZ + shaftLength * 0.5f}, {arrowRadius_ * 2.0f, arrowRadius_ * 2.0f, shaftLength});
-		AppendTransformedMesh(vertices, indices, MakeConeMesh(arrowRadius_ * 1.8f, headLength), {0.0f, 0.0f, tailZ + shaftLength}, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
-		const float finLength = arrowLength_ * 0.18f, finZ = tailZ + finLength * 0.65f;
-		AppendBox(vertices, indices, {0.0f, 0.0f, finZ}, {0.003f, arrowRadius_ * 3.0f, finLength});
-		AppendBox(vertices, indices, {0.0f, 0.0f, finZ}, {0.003f, arrowRadius_ * 3.0f, finLength}, glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
+		AppendTransformedMesh(vertices, indices, MakeConeMesh(arrowRadius_ * 1.5f, headLength), {0.0f, 0.0f, tailZ + shaftLength}, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+		const float finLength = arrowLength_ * 0.12f, finZ = tailZ + finLength * 0.8f;
+		AppendBox(vertices, indices, {0.0f, 0.0f, finZ}, {0.003f, arrowRadius_ * 4.2f, finLength});
+		AppendBox(vertices, indices, {0.0f, 0.0f, finZ}, {0.003f, arrowRadius_ * 4.2f, finLength}, glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f)));
 		return fe::Mesh<>(std::move(vertices), std::move(indices));
 	}
 
@@ -2333,7 +2333,7 @@ void main()
 	SDL_FingerID touchFingerId_ = 0;
 	float screenChargeTime_ = 0.0f, screenPull_ = 0.0f, screenChargeDuration_ = 0.85f;
 
-	float arrowRadius_ = 0.012f, arrowLength_ = 0.35f, arrowMaxSpeed_ = 65.0f, arrowLifeSeconds_ = 8.0f;
+	float arrowRadius_ = 0.006f, arrowLength_ = 0.55f, arrowMaxSpeed_ = 65.0f, arrowLifeSeconds_ = 8.0f;
 	float fadeDuration_ = 1.5f, gravityStrength_ = 20.0f, arrowMass_ = 0.15f, targetMass_ = 1.0f, momentumTransfer_ = 0.85f;
 	float targetRadius_ = 0.22f * 1.33f, targetThickness_ = 0.08f * 1.33f;
 	size_t nextTargetId_ = 1;
