@@ -2000,7 +2000,7 @@ public:
 				Redraw();
 				break;
 			case SDL_EVENT_MOUSE_MOTION:
-				if (!xrRunning && event.motion.which != SDL_TOUCH_MOUSEID && window->IsCapturingMouse() && mouseDragActive_ && (event.motion.state & SDL_BUTTON_LMASK))
+				if (!xrRunning && event.motion.which != SDL_TOUCH_MOUSEID && window->IsCapturingMouse() && !uiCaptures)
 					look(static_cast<float>(event.motion.xrel), static_cast<float>(event.motion.yrel), 0.1f);
 				break;
 			case SDL_EVENT_FINGER_DOWN:
